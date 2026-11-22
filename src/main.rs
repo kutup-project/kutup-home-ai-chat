@@ -7,6 +7,8 @@
 //!   kutup-ai-chat [CONFIG]                          run the server (default /etc/kutup-ai-chat/config.toml)
 //!   kutup-ai-chat create-admin USERNAME [CONFIG]    create an admin (prompts for the passphrase)
 //!   kutup-ai-chat reset-password USERNAME [CONFIG]  set a new passphrase, log out everywhere, re-enable
+//!   kutup-ai-chat allow-link USERNAME [CONFIG]      let the sign-in provider's account with that username
+//!                                                   link to this local user at its next sign-in
 
 mod admin;
 mod api;
@@ -63,7 +65,8 @@ pub fn slug(s: &str, fallback: &str) -> String {
 
 const USAGE: &str = "usage: kutup-ai-chat [CONFIG]
        kutup-ai-chat create-admin USERNAME [CONFIG]
-       kutup-ai-chat reset-password USERNAME [CONFIG]";
+       kutup-ai-chat reset-password USERNAME [CONFIG]
+       kutup-ai-chat allow-link USERNAME [CONFIG]";
 
 fn config_path(arg: Option<String>) -> PathBuf {
     arg.map(PathBuf::from)
@@ -95,6 +98,12 @@ fn main() -> anyhow::Result<()> {
                 password,
                 path,
             ))
+        }
+        Some("allow-link") => {
+            let Some(username) = args.get(1).cloned() else {
+                bail!("{USAGE}");
+            };
+            rt()?.block_on(allow_link(username, config_path(args.get(2).cloned())))
         }
         _ => rt()?.block_on(serve(config_path(args.first().cloned()))),
     }
@@ -138,6 +147,22 @@ async fn user_command(
         db::delete_user_sessions(&pool, user.id, None).await?;
         println!("passphrase of {username:?} reset; user enabled and logged out everywhere");
     }
+    pool.close().await;
+    Ok(())
+}
+
+/// The admin's way to link a local user when nobody can sign in to do it in the UI (for example
+/// the only admin, with `password_login = false`).
+async fn allow_link(username: String, path: PathBuf) -> anyhow::Result<()> {
+    let cfg = config::load(&path)?;
+    let pool = db::open(&cfg.db).await?;
+    let user = db::user_auth(&pool, &username)
+        .await?
+        .with_context(|| format!("no user {username:?}"))?;
+    if !db::allow_oidc_link(&pool, user.id, true, now()).await? {
+        bail!("user {username:?} is already linked");
+    }
+    println!("the sign-in provider's account named {username:?} is linked to this user at its next sign-in");
     pool.close().await;
     Ok(())
 }

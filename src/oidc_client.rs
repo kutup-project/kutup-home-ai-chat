@@ -5,6 +5,13 @@
 //! Flow: `start()` → provider's authorize URL (state, nonce, PKCE S256) → provider redirects to
 //! `<public url>/auth/kutup/callback` → `finish()` exchanges the code (client_secret_basic),
 //! verifies the ID token (signature via JWKS, iss, aud, exp, nonce) and returns the claims.
+//!
+//! The `state` is also bound to the browser that started the sign-in: `start()` returns it for a
+//! short-lived HttpOnly cookie ([`state_cookie`]) and `finish()` only accepts a callback that
+//! carries the same value (login CSRF protection).
+//!
+//! The app must map a sign-in to a local user by `Claims::sub` only. `Claims::username` is a
+//! display name chosen at the provider and never proves ownership of a local account.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -95,7 +102,70 @@ struct Pending {
     verifier: String,
     nonce: String,
     next: String,
+    link: Option<Link>,
     created: Instant,
+}
+
+/// A sign-in started from a signed-in session of a local user to link that user to the provider
+/// account (instead of signing in).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub user_id: i64,
+    /// Hash of the session token that asked for the link; the app checks it is still valid.
+    pub session: String,
+}
+
+/// What `start()` returns: where to send the browser, and the state for [`state_cookie`].
+pub struct Started {
+    pub url: String,
+    pub state: String,
+}
+
+/// What `finish()` returns.
+#[derive(Debug)]
+pub struct Finished {
+    pub claims: Claims,
+    /// Local path to land on.
+    pub next: String,
+    /// Set when the sign-in was started to link a local user.
+    pub link: Option<Link>,
+}
+
+/// How long a started sign-in stays valid.
+const PENDING_SECS: u64 = 600;
+/// Sign-ins in progress kept at most; the oldest is dropped beyond this.
+const MAX_PENDING: usize = 10_000;
+
+/// Cookie that binds a started sign-in to the browser.
+pub const STATE_COOKIE: &str = "kutup_oidc_state";
+const STATE_COOKIE_PATH: &str = "/auth/kutup";
+
+/// `Set-Cookie` value for the state of a started sign-in. Lax: the provider's redirect back is a
+/// cross-site top-level navigation.
+pub fn state_cookie(state: &str, secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{STATE_COOKIE}={state}; Path={STATE_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age={PENDING_SECS}{secure}")
+}
+
+/// `Set-Cookie` value that removes the state cookie.
+pub fn clear_state_cookie(secure: bool) -> String {
+    let secure = if secure { "; Secure" } else { "" };
+    format!("{STATE_COOKIE}=; Path={STATE_COOKIE_PATH}; HttpOnly; SameSite=Lax; Max-Age=0{secure}")
+}
+
+/// The state cookie's value from the request's `Cookie` header values.
+pub fn read_state_cookie<'a>(cookie_headers: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    cookie_headers
+        .into_iter()
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, v)| *k == STATE_COOKIE && !v.is_empty())
+        .map(|(_, v)| v.to_string())
+}
+
+/// Compares without stopping at the first difference.
+fn same(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 pub struct Oidc {
@@ -113,10 +183,20 @@ fn random_b64(n: usize) -> String {
     URL_SAFE_NO_PAD.encode(b)
 }
 
-/// Only local paths are allowed as the place to land after sign-in.
+/// Only local paths are allowed as the place to land after sign-in: one leading `/` (not `//`,
+/// which is another host), no backslashes (browsers read them as `/`) and no control characters
+/// (browsers drop tabs and newlines inside URLs, and they are not valid in a `Location` header).
+/// Anything else becomes `/`.
 pub fn safe_next(next: Option<&str>) -> String {
     match next {
-        Some(n) if n.starts_with('/') && !n.starts_with("//") && !n.starts_with("/\\") && n.len() < 2048 => n.to_string(),
+        Some(n)
+            if n.len() < 2048
+                && n.starts_with('/')
+                && !n.starts_with("//")
+                && !n.chars().any(|c| c == '\\' || c.is_control()) =>
+        {
+            n.to_string()
+        }
         _ => "/".into(),
     }
 }
@@ -184,21 +264,15 @@ impl Oidc {
         Ok(out)
     }
 
-    /// The provider's authorize URL for a new sign-in that lands on `next` afterwards.
-    pub async fn start(&self, next: &str) -> anyhow::Result<String> {
+    /// Starts a sign-in that lands on `next` afterwards (or, with `link`, links a local user).
+    /// Send the browser to `url` and set [`state_cookie`] with `state`.
+    pub async fn start(&self, next: &str, link: Option<Link>) -> anyhow::Result<Started> {
         let (d, _) = self.meta(false).await?;
         let state = random_b64(24);
         let nonce = random_b64(24);
         let verifier = random_b64(48);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
-        {
-            let mut p = self.pending.lock().unwrap();
-            p.retain(|_, x| x.created.elapsed() < Duration::from_secs(600));
-            if p.len() > 1000 {
-                bail!("too many sign-ins in progress");
-            }
-            p.insert(state.clone(), Pending { verifier, nonce: nonce.clone(), next: safe_next(Some(next)), created: Instant::now() });
-        }
+        self.remember(state.clone(), Pending { verifier, nonce: nonce.clone(), next: safe_next(Some(next)), link, created: Instant::now() });
         let mut u = url::Url::parse(&d.authorization_endpoint)?;
         u.query_pairs_mut()
             .append_pair("response_type", "code")
@@ -209,15 +283,38 @@ impl Oidc {
             .append_pair("nonce", &nonce)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
-        Ok(u.into())
+        Ok(Started { url: u.into(), state })
     }
 
-    /// Completes a sign-in: returns the verified claims and where to go next.
-    pub async fn finish(&self, code: &str, state: &str) -> anyhow::Result<(Claims, String)> {
+    /// Keeps a started sign-in. Anyone can start one, so the map is bounded: expired entries go
+    /// first, then the oldest, so a flood cannot grow memory or block new sign-ins for long.
+    fn remember(&self, state: String, pending: Pending) {
+        let mut p = self.pending.lock().unwrap();
+        p.retain(|_, x| x.created.elapsed() < Duration::from_secs(PENDING_SECS));
+        while p.len() >= MAX_PENDING {
+            let Some(oldest) = p.iter().min_by_key(|(_, x)| x.created).map(|(k, _)| k.clone()) else { break };
+            p.remove(&oldest);
+        }
+        p.insert(state, pending);
+    }
+
+    /// Takes the sign-in `state` names, if the browser's state cookie matches it. A callback
+    /// without the matching cookie was not started in this browser and leaves the entry alone.
+    fn take(&self, state: &str, cookie_state: Option<&str>) -> anyhow::Result<Pending> {
+        if !cookie_state.is_some_and(|c| same(c, state)) {
+            bail!("sign-in was not started in this browser (state cookie missing or different)");
+        }
         let p = self.pending.lock().unwrap().remove(state).ok_or_else(|| anyhow!("unknown or expired sign-in (state)"))?;
-        if p.created.elapsed() > Duration::from_secs(600) {
+        if p.created.elapsed() > Duration::from_secs(PENDING_SECS) {
             bail!("sign-in took too long");
         }
+        Ok(p)
+    }
+
+    /// Completes a sign-in: returns the verified claims and where to go next. `cookie_state` is
+    /// the request's [`read_state_cookie`]; the app clears that cookie whatever the outcome.
+    pub async fn finish(&self, code: &str, state: &str, cookie_state: Option<&str>) -> anyhow::Result<Finished> {
+        let p = self.take(state, cookie_state)?;
         let (d, _) = self.meta(false).await?;
         let basic = STANDARD.encode(format!(
             "{}:{}",
@@ -238,7 +335,7 @@ impl Oidc {
         }
         let id_token = body["id_token"].as_str().ok_or_else(|| anyhow!("no id_token"))?;
         let claims = self.verify(id_token, &p.nonce).await?;
-        Ok((claims, p.next))
+        Ok(Finished { claims, next: p.next, link: p.link })
     }
 
     async fn verify(&self, jwt: &str, nonce: &str) -> anyhow::Result<Claims> {
@@ -303,9 +400,8 @@ mod tests {
         format!("{h}.{c}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
     }
 
-    #[tokio::test]
-    async fn verifies_tokens() {
-        let dir = std::env::temp_dir().join(format!("oidc-{}", std::process::id()));
+    fn client(tag: &str) -> (Oidc, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("oidc-{tag}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("s"), "secret\n").unwrap();
         let cfg = OidcConfig {
@@ -318,7 +414,82 @@ mod tests {
             admin_group: Some("admins".into()),
             allowed_groups: vec![],
         };
-        let o = Oidc::new(cfg, "https://books.example.com/").unwrap();
+        (Oidc::new(cfg, "https://books.example.com/").unwrap(), dir)
+    }
+
+    fn pending(created: Instant) -> Pending {
+        Pending { verifier: "v".into(), nonce: "n".into(), next: "/".into(), link: None, created }
+    }
+
+    #[test]
+    fn next_must_be_a_local_path() {
+        for ok in ["/", "/books/3", "/c/abc?x=1&y=2#top", "/ü"] {
+            assert_eq!(safe_next(Some(ok)), ok);
+        }
+        for bad in [
+            "",
+            "books",
+            "https://evil.example",
+            "//evil.example",
+            "/\\evil.example",
+            "/\t/evil.example",
+            "/\n/evil.example",
+            "/\r\nSet-Cookie: a=b",
+            "/a\\b",
+            "/a\u{0}b",
+            "/a\u{7f}b",
+            "/a\u{85}b",
+        ] {
+            assert_eq!(safe_next(Some(bad)), "/", "{bad:?}");
+        }
+        assert_eq!(safe_next(Some(&format!("/{}", "a".repeat(2048)))), "/");
+        assert_eq!(safe_next(None), "/");
+        // whatever comes out is a valid Location header value
+        assert!(reqwest::header::HeaderValue::from_str(&safe_next(Some("/a\nb"))).is_ok());
+    }
+
+    #[test]
+    fn state_cookie_roundtrip() {
+        let c = state_cookie("abc", true);
+        assert!(c.starts_with("kutup_oidc_state=abc; ") && c.contains("HttpOnly") && c.contains("SameSite=Lax") && c.contains("Max-Age=600") && c.ends_with("; Secure"));
+        assert!(!state_cookie("abc", false).contains("Secure"));
+        assert!(clear_state_cookie(true).contains("Max-Age=0"));
+        assert_eq!(read_state_cookie(["a=1; kutup_oidc_state=abc; b=2"]).as_deref(), Some("abc"));
+        assert_eq!(read_state_cookie(["a=1", "kutup_oidc_state=xyz"]).as_deref(), Some("xyz"));
+        assert_eq!(read_state_cookie(["kutup_oidc_state="]), None);
+        assert_eq!(read_state_cookie(["other=abc"]), None);
+    }
+
+    #[test]
+    fn callback_needs_the_browsers_state_cookie() {
+        let (o, dir) = client("state");
+        o.remember("s1".into(), pending(Instant::now()));
+        assert!(o.take("s1", None).is_err(), "no cookie");
+        assert!(o.take("s1", Some("s2")).is_err(), "another sign-in's cookie");
+        assert!(o.take("s1", Some("s1")).is_ok(), "a failed attempt does not use up the sign-in");
+        assert!(o.take("s1", Some("s1")).is_err(), "single use");
+        assert!(o.take("nope", Some("nope")).is_err(), "unknown state");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pending_sign_ins_are_bounded() {
+        let (o, dir) = client("bound");
+        let t0 = Instant::now();
+        o.remember("oldest".into(), pending(t0));
+        for i in 0..MAX_PENDING - 1 {
+            o.pending.lock().unwrap().insert(format!("s{i}"), pending(t0 + Duration::from_millis(1)));
+        }
+        o.remember("newest".into(), pending(t0 + Duration::from_millis(2)));
+        assert_eq!(o.pending.lock().unwrap().len(), MAX_PENDING);
+        assert!(o.take("oldest", Some("oldest")).is_err(), "the oldest entry made room");
+        assert!(o.take("s0", Some("s0")).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn verifies_tokens() {
+        let (o, dir) = client("verify");
         assert_eq!(o.redirect_uri, "https://books.example.com/auth/kutup/callback");
         let key = SigningKey::from_bytes(&[7u8; 32].into()).unwrap();
         let d = Discovery {
@@ -341,9 +512,12 @@ mod tests {
         let other = SigningKey::from_bytes(&[8u8; 32].into()).unwrap();
         assert!(o.verify(&sign(&other, "k1", good), "n").await.is_err(), "signature");
         // the authorize URL carries PKCE and the registered redirect
-        let u = o.start("/books/3").await.unwrap();
+        let started = o.start("/books/3", None).await.unwrap();
+        let u = &started.url;
         assert!(u.contains("code_challenge_method=S256") && u.contains("redirect_uri=https%3A%2F%2Fbooks.example.com%2Fauth%2Fkutup%2Fcallback"));
-        assert_eq!(safe_next(Some("//evil.com")), "/");
+        assert!(u.contains(&format!("state={}", started.state)));
+        let p = o.take(&started.state, Some(&started.state)).unwrap();
+        assert_eq!((p.next.as_str(), p.link), ("/books/3", None));
         std::fs::remove_dir_all(&dir).ok();
     }
 }

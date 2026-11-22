@@ -4,7 +4,7 @@
 //! - The cookie holds a random 256-bit token; the database only stores its SHA-256.
 //! - State-changing requests must come from an allowed Origin (CSRF protection on top of SameSite=Strict).
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Write as _;
 use std::sync::LazyLock;
 
@@ -144,26 +144,55 @@ pub fn check_origin(
     }
 }
 
-/// Sliding-window counter of failed logins (process-wide).
+/// Usernames tracked at most; failures for further names share one counter.
+const MAX_LIMITER_KEYS: usize = 10_000;
+/// Key of the shared counter (not a valid username).
+const OVERFLOW_KEY: &str = "";
+
+/// Sliding-window counters of failed logins, one per username, so that wrong guesses for one
+/// account do not lock everyone else out. (There is no per-client counter: the app usually sits
+/// behind a reverse proxy and does not know the client's address.)
 #[derive(Default)]
 pub struct LoginLimiter {
-    failures: VecDeque<i64>,
+    failures: HashMap<String, VecDeque<i64>>,
 }
 
 impl LoginLimiter {
-    pub fn blocked(&mut self, now: i64) -> bool {
-        while self
-            .failures
-            .front()
-            .is_some_and(|t| *t <= now - FAILURE_WINDOW_SECS)
-        {
-            self.failures.pop_front();
+    /// Usernames are case-insensitive; anything that cannot be a username shares one counter.
+    fn key(username: &str) -> String {
+        if check_username(username).is_ok() {
+            username.to_ascii_lowercase()
+        } else {
+            OVERFLOW_KEY.into()
         }
-        self.failures.len() >= MAX_FAILURES
     }
 
-    pub fn fail(&mut self, now: i64) {
-        self.failures.push_back(now);
+    fn prune(&mut self, now: i64) {
+        self.failures.retain(|_, q| {
+            while q.front().is_some_and(|t| *t <= now - FAILURE_WINDOW_SECS) {
+                q.pop_front();
+            }
+            !q.is_empty()
+        });
+    }
+
+    pub fn blocked(&mut self, username: &str, now: i64) -> bool {
+        self.prune(now);
+        let key = Self::key(username);
+        let full = |k: &str| self.failures.get(k).is_some_and(|q| q.len() >= MAX_FAILURES);
+        full(&key) || (!self.failures.contains_key(&key) && self.failures.len() >= MAX_LIMITER_KEYS && full(OVERFLOW_KEY))
+    }
+
+    pub fn fail(&mut self, username: &str, now: i64) {
+        self.prune(now);
+        let mut key = Self::key(username);
+        if !self.failures.contains_key(&key) && self.failures.len() >= MAX_LIMITER_KEYS {
+            key = OVERFLOW_KEY.into();
+        }
+        let q = self.failures.entry(key).or_default();
+        if q.len() < MAX_FAILURES {
+            q.push_back(now);
+        }
     }
 }
 
@@ -283,10 +312,29 @@ mod tests {
     fn limiter_window() {
         let mut l = LoginLimiter::default();
         for _ in 0..MAX_FAILURES {
-            assert!(!l.blocked(1000));
-            l.fail(1000);
+            assert!(!l.blocked("alice", 1000));
+            l.fail("alice", 1000);
         }
-        assert!(l.blocked(1000));
-        assert!(!l.blocked(1000 + FAILURE_WINDOW_SECS));
+        assert!(l.blocked("alice", 1000));
+        assert!(l.blocked("ALICE", 1000), "usernames are case-insensitive");
+        assert!(!l.blocked("bob", 1000), "other users are not affected");
+        assert!(!l.blocked("alice", 1000 + FAILURE_WINDOW_SECS));
+    }
+
+    #[test]
+    fn limiter_is_bounded() {
+        let mut l = LoginLimiter::default();
+        for i in 0..MAX_LIMITER_KEYS + 50 {
+            l.fail(&format!("u{i}"), 1000);
+        }
+        assert!(l.failures.len() <= MAX_LIMITER_KEYS + 1);
+        assert!(l.blocked("someone-new", 1000), "names beyond the bound share a counter");
+        assert!(!l.blocked("u0", 1000));
+        // names that cannot exist share a counter too
+        for _ in 0..MAX_FAILURES {
+            l.fail("not a username!", 5000);
+        }
+        assert!(l.blocked("also not one?", 5000));
+        assert!(l.failures.len() <= 2, "old entries are dropped");
     }
 }

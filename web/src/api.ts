@@ -66,6 +66,8 @@ export const api = {
   logout: () => request<void>('POST', '/logout'),
   changePassword: (current: string, next: string) =>
     request<void>('POST', '/me/password', { current, new: next }),
+  /** Starts linking the signed-in user to their provider account; go to `url` next. */
+  kutupLink: () => request<{ url: string }>('POST', '/me/kutup-link'),
   models: () => request<Models>('GET', '/models'),
 
   conversations: () => request<Conversation[]>('GET', '/conversations'),
@@ -95,7 +97,7 @@ export const api = {
   clearUserLimits: (id: number) => request<void>('DELETE', `/admin/users/${id}/limits`),
   createUser: (username: string, password: string, is_admin: boolean) =>
     request<AdminUser>('POST', '/admin/users', { username, password, is_admin }),
-  updateUser: (id: number, patch: { is_admin?: boolean; disabled?: boolean; password?: string }) =>
+  updateUser: (id: number, patch: { is_admin?: boolean; disabled?: boolean; password?: string; oidc_link?: boolean }) =>
     request<AdminUser>('PATCH', `/admin/users/${id}`, patch),
   deleteUser: (id: number) => request<void>('DELETE', `/admin/users/${id}`),
   feedback: (status: 'open' | 'resolved') => request<FeedbackItem[]>('GET', `/admin/feedback?status=${status}`),

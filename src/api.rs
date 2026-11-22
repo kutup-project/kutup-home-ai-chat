@@ -77,6 +77,7 @@ pub fn router(st: AppState) -> Router {
         .route("/me", get(me))
         .route("/me/password", post(change_password))
         .route("/me/usage", get(my_usage))
+        .route("/me/kutup-link", post(kutup_link))
         .route("/models", get(models))
         .route("/search", get(search_messages))
         .route("/feedback", post(crate::feedback::send))
@@ -158,16 +159,47 @@ struct NextQuery {
     next: Option<String>,
 }
 
+fn redirect_with_cookie(to: &str, cookie: &str) -> Response {
+    let mut r = axum::response::Redirect::to(to).into_response();
+    if let Ok(v) = HeaderValue::from_str(cookie) {
+        r.headers_mut().append(header::SET_COOKIE, v);
+    }
+    r
+}
+
+/// Sends the browser to the provider and binds the sign-in to it with the state cookie.
+async fn kutup_start(st: &AppState, o: &crate::oidc_client::Oidc, next: &str, link: Option<crate::oidc_client::Link>) -> anyhow::Result<(String, String)> {
+    let started = o.start(next, link).await?;
+    Ok((started.url, crate::oidc_client::state_cookie(&started.state, st.cfg.cookie_secure)))
+}
+
 /// "Sign in with Kutup": off to the account app.
 async fn kutup_login(State(st): State<AppState>, Query(q): Query<NextQuery>) -> Response {
     let Some(o) = &st.oidc else { return ApiError::NotFound.into_response() };
-    match o.start(&crate::oidc_client::safe_next(q.next.as_deref())).await {
-        Ok(url) => axum::response::Redirect::to(&url).into_response(),
+    match kutup_start(&st, o, &crate::oidc_client::safe_next(q.next.as_deref()), None).await {
+        Ok((url, cookie)) => redirect_with_cookie(&url, &cookie),
         Err(e) => {
             tracing::warn!("Kutup sign-in unavailable: {e:#}");
             axum::response::Redirect::to("/?login_error=unavailable").into_response()
         }
     }
+}
+
+/// Where the browser lands after linking from Settings.
+const LINK_DONE: &str = "/settings";
+
+/// Starts linking the caller's user to their account at the provider. The caller proves who they
+/// are with their session (and the Origin check); the frontend then navigates to `url`.
+async fn kutup_link(u: CurrentUser, State(st): State<AppState>) -> ApiResult<Response> {
+    let Some(o) = &st.oidc else { return Err(ApiError::NotFound) };
+    if u.user.oidc_linked {
+        return Err(ApiError::Conflict("this user is already linked"));
+    }
+    let link = crate::oidc_client::Link { user_id: u.user.id, session: u.token_hash };
+    let (url, cookie) = kutup_start(&st, o, LINK_DONE, Some(link))
+        .await
+        .map_err(|e| ApiError::Upstream(format!("sign-in service unavailable: {e:#}")))?;
+    Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "url": url }))).into_response())
 }
 
 #[derive(Deserialize)]
@@ -177,34 +209,53 @@ struct KutupCallback {
     error: Option<String>,
 }
 
-async fn kutup_callback(State(st): State<AppState>, Query(q): Query<KutupCallback>) -> ApiResult<Response> {
+/// The provider's redirect back. The state cookie is cleared whatever the outcome.
+async fn kutup_callback(State(st): State<AppState>, headers: HeaderMap, Query(q): Query<KutupCallback>) -> ApiResult<Response> {
     let Some(o) = &st.oidc else { return Err(ApiError::NotFound) };
-    let fail = |why: &str| Ok(axum::response::Redirect::to(&format!("/?login_error={why}")).into_response());
+    let cookie_state = crate::oidc_client::read_state_cookie(headers.get_all(header::COOKIE).iter().filter_map(|v| v.to_str().ok()));
+    let clear = crate::oidc_client::clear_state_cookie(st.cfg.cookie_secure);
+    let fail = |why: &str| Ok(redirect_with_cookie(&format!("/?login_error={why}"), &clear));
     if q.error.is_some() {
         return fail("denied");
     }
     let (Some(code), Some(state)) = (q.code, q.state) else { return fail("failed") };
-    let (claims, next) = match o.finish(&code, &state).await {
+    let done = match o.finish(&code, &state, cookie_state.as_deref()).await {
         Ok(x) => x,
         Err(e) => {
             tracing::warn!("Kutup sign-in failed: {e:#}");
             return fail("failed");
         }
     };
-    let now = now();
+    let (claims, now) = (done.claims, now());
+
+    if let Some(link) = done.link {
+        // asked for by a signed-in session of this user, which must still be valid
+        let outcome = match db::session_user(&st.pool, &link.session, now).await? {
+            Some(u) if u.id == link.user_id => match db::link_oidc(&st.pool, u.id, &claims, &o.cfg, now).await? {
+                Ok(()) => "ok",
+                Err(why) => {
+                    tracing::info!(user = %u.username, account = %claims.username, "Kutup link refused: {why:?}");
+                    why.code()
+                }
+            },
+            _ => "failed",
+        };
+        return Ok(redirect_with_cookie(&format!("{LINK_DONE}?kutup_link={outcome}"), &clear));
+    }
+
     let user_id = match db::oidc_user(&st.pool, &claims, &o.cfg, now).await? {
         Ok(id) => id,
         Err(why) => {
-            tracing::info!(user = %claims.username, "Kutup sign-in refused: {why}");
-            return fail("denied");
+            tracing::info!(user = %claims.username, "Kutup sign-in refused: {why:?}");
+            return fail(why.code());
         }
     };
     let token = auth::new_token();
     db::touch_login(&st.pool, user_id, now).await?;
     db::create_session(&st.pool, &auth::hash_token(&token), user_id, now, now + st.session_secs()).await?;
+    let mut r = redirect_with_cookie(&done.next, &clear);
     let cookie = auth::session_cookie(&token, st.session_secs(), st.cfg.cookie_secure);
-    let mut r = axum::response::Redirect::to(&next).into_response();
-    r.headers_mut().insert(header::SET_COOKIE, cookie.parse().map_err(|e: header::InvalidHeaderValue| ApiError::Internal(e.into()))?);
+    r.headers_mut().append(header::SET_COOKIE, cookie.parse().map_err(|e: header::InvalidHeaderValue| ApiError::Internal(e.into()))?);
     Ok(r)
 }
 
@@ -218,16 +269,17 @@ async fn login(
         return Err(ApiError::Forbidden("sign in with Kutup"));
     }
     let now = now();
-    if st.limiter.lock().unwrap().blocked(now) {
+    let username = b.username.trim();
+    if st.limiter.lock().unwrap().blocked(username, now) {
         return Err(ApiError::TooManyRequests);
     }
-    let user = db::user_auth(&st.pool, b.username.trim()).await?;
+    let user = db::user_auth(&st.pool, username).await?;
     let hash = user.as_ref().map(|u| u.password_hash.clone());
     let ok = auth::verify_password_async(b.password, hash).await;
     let user = match user {
         Some(u) if ok && !u.disabled => u,
         _ => {
-            st.limiter.lock().unwrap().fail(now);
+            st.limiter.lock().unwrap().fail(username, now);
             tokio::time::sleep(Duration::from_secs(1)).await;
             return Err(ApiError::WrongPassword);
         }
@@ -257,6 +309,8 @@ async fn me(u: CurrentUser, State(st): State<AppState>) -> Json<Value> {
         "user": u.user,
         "default_model": st.cfg.upstream.default_model,
         "tools": st.tools.enabled(),
+        // label of the sign-in provider, when one is configured
+        "kutup": st.oidc.as_ref().map(|o| o.cfg.label.clone()),
         "version": env!("CARGO_PKG_VERSION"),
     }))
 }

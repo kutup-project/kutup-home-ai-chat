@@ -8,6 +8,7 @@ export const SERVER_ERRORS: Record<string, string> = {
   'origin not allowed': 'errors.origin',
   'admins only': 'errors.adminsOnly',
   'username is taken': 'errors.usernameTaken',
+  'this user is already linked': 'errors.alreadyLinked',
   'you cannot remove your own admin rights or disable yourself': 'errors.selfDemote',
   'at least one active admin must remain': 'errors.lastAdmin',
   'you cannot delete yourself': 'errors.selfDelete',

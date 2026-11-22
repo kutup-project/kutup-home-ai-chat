@@ -73,6 +73,9 @@ struct UpdateBody {
     disabled: Option<bool>,
     /// New passphrase set by the admin (the user should change it after logging in).
     password: Option<String>,
+    /// `true`: let the sign-in provider's account with this username link to this user at its
+    /// next sign-in. `false`: take that back and remove an existing link.
+    oidc_link: Option<bool>,
 }
 
 async fn update_user(
@@ -110,6 +113,16 @@ async fn update_user(
     }
     if b.is_admin.is_some() || b.disabled.is_some() {
         db::set_flags(&st.pool, id, b.is_admin, b.disabled, now).await?;
+    }
+    match b.oidc_link {
+        Some(true) if target.oidc_linked => return Err(ApiError::Conflict("this user is already linked")),
+        Some(true) => {
+            db::allow_oidc_link(&st.pool, id, true, now).await?;
+        }
+        Some(false) => {
+            db::unlink_oidc(&st.pool, id, now).await?;
+        }
+        None => {}
     }
     if b.disabled == Some(true) {
         db::delete_user_sessions(&st.pool, id, None).await?;

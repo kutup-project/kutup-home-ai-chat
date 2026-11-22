@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useSession } from '../App'
@@ -24,6 +25,35 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
   const [busy, setBusy] = useState(false)
 
   const mismatch = again.length > 0 && next !== again
+
+  // outcome of linking the sign-in provider's account (the callback lands here)
+  const [params, setParams] = useSearchParams()
+  const linkOutcome = params.get('kutup_link')
+  useEffect(() => {
+    if (!linkOutcome) return
+    const text = t(`settings.link_${linkOutcome}`, { defaultValue: t('settings.linkFailed') })
+    if (linkOutcome === 'ok') toast.success(text)
+    else toast.error(text)
+    setParams(
+      (p) => {
+        p.delete('kutup_link')
+        return p
+      },
+      { replace: true },
+    )
+  }, [linkOutcome, setParams, t])
+  const linked = me.user.oidc_linked || linkOutcome === 'ok'
+  const [linking, setLinking] = useState(false)
+  const link = async () => {
+    setLinking(true)
+    try {
+      const { url } = await api.kutupLink()
+      window.location.href = url
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('settings.linkFailed'))
+      setLinking(false)
+    }
+  }
 
   const changePassword = async (e: FormEvent) => {
     e.preventDefault()
@@ -119,6 +149,19 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
             </CardContent>
           </Card>
         </Section>
+
+        {me.kutup ? (
+          <Section
+            title={t('settings.link', { name: me.kutup })}
+            description={t(linked ? 'settings.linked' : 'settings.linkDescription', { name: me.kutup })}
+          >
+            {linked ? null : (
+              <Button variant="outline" onClick={() => void link()} disabled={linking}>
+                {t('settings.linkAction', { name: me.kutup })}
+              </Button>
+            )}
+          </Section>
+        ) : null}
 
         <Section title={t('settings.session')}>
           <Button variant="outline" onClick={onSignOut}>

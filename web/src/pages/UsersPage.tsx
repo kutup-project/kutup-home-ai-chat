@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
-import { Gauge, KeyRound, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, UserCheck, UserPlus, UserX } from 'lucide-react'
+import { Gauge, KeyRound, Link2, Link2Off, MoreHorizontal, ShieldCheck, ShieldOff, Trash2, UserCheck, UserPlus, UserX } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import i18n, { locale } from '../i18n'
@@ -112,6 +112,11 @@ export function UsersPage() {
                       <TableCell className="font-medium">
                         {u.username}
                         {self ? <span className="ml-1 text-muted-foreground">{t('users.you')}</span> : null}
+                        {me.kutup && (u.oidc_linked || u.oidc_link_ok) ? (
+                          <Badge variant="outline" className="ml-2 font-normal">
+                            {u.oidc_linked ? t('users.linked') : t('users.linkAllowed')}
+                          </Badge>
+                        ) : null}
                       </TableCell>
                       <TableCell>{u.is_admin ? <Badge variant="neutral">{t('role.admin')}</Badge> : t('role.user')}</TableCell>
                       <TableCell>
@@ -161,6 +166,29 @@ export function UsersPage() {
                                 {u.disabled ? <UserCheck /> : <UserX />}
                                 {u.disabled ? t('users.enable') : t('users.disable')}
                               </DropdownMenuItem>
+                              {me.kutup ? (
+                                <DropdownMenuItem
+                                  onSelect={() => {
+                                    const allow = !u.oidc_linked && !u.oidc_link_ok
+                                    const names = { name: u.username, provider: me.kutup }
+                                    void act(
+                                      () => api.updateUser(u.id, { oidc_link: allow }),
+                                      allow
+                                        ? t('users.linkAllowedToast', names)
+                                        : u.oidc_linked
+                                          ? t('users.unlinkedToast', names)
+                                          : t('users.linkDisallowedToast', names),
+                                    )
+                                  }}
+                                >
+                                  {u.oidc_linked || u.oidc_link_ok ? <Link2Off /> : <Link2 />}
+                                  {u.oidc_linked
+                                    ? t('users.unlink', { provider: me.kutup })
+                                    : u.oidc_link_ok
+                                      ? t('users.disallowLink')
+                                      : t('users.allowLink', { provider: me.kutup })}
+                                </DropdownMenuItem>
+                              ) : null}
                               <DropdownMenuItem onSelect={() => setPending({ kind: 'limits', user: u })}>
                                 <Gauge />
                                 {t('limits.menu')}
