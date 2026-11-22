@@ -21,3 +21,7 @@ accepted = [
 # This project itself (left out of the output by the template).
 [kutup-ai-chat]
 accepted = ["AGPL-3.0-only"]
+
+# The sign-in client shared by the Kutup Home apps: same author and licence (left out like the project).
+[kutup-home-oidc-client]
+accepted = ["AGPL-3.0-only"]
