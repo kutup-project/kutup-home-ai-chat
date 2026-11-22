@@ -2,14 +2,12 @@ export interface SessionUser {
   id: number
   username: string
   is_admin: boolean
-  /** Linked to an account at the sign-in provider. */
-  oidc_linked: boolean
 }
 
 export interface Me {
   user: SessionUser
-  /** Name of the sign-in provider ("Sign in with …"), when one is configured. */
-  kutup: string | null
+  /** "Sign in with Kutup", when the server has it: its name, and whether this user is linked. */
+  kutup: { label: string; linked: boolean } | null
   default_model: string
   version: string
   /** Web tools (search / fetch) are configured on the server. */
@@ -109,9 +107,7 @@ export interface AdminUser {
   tokens_24h: number
   has_limits: boolean
   /** Linked to an account at the sign-in provider. */
-  oidc_linked: boolean
-  /** The provider account with this username may link at its next sign-in. */
-  oidc_link_ok: boolean
+  kutup_linked: boolean
 }
 
 export interface Models {

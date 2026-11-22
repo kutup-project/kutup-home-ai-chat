@@ -45,6 +45,7 @@ type Pending =
   | { kind: 'reset'; user: AdminUser }
   | { kind: 'delete'; user: AdminUser }
   | { kind: 'limits'; user: AdminUser }
+  | { kind: 'link'; user: AdminUser }
   | null
 
 export function UsersPage() {
@@ -112,9 +113,9 @@ export function UsersPage() {
                       <TableCell className="font-medium">
                         {u.username}
                         {self ? <span className="ml-1 text-muted-foreground">{t('users.you')}</span> : null}
-                        {me.kutup && (u.oidc_linked || u.oidc_link_ok) ? (
+                        {me.kutup && u.kutup_linked ? (
                           <Badge variant="outline" className="ml-2 font-normal">
-                            {u.oidc_linked ? t('users.linked') : t('users.linkAllowed')}
+                            {t('kutup.badge')}
                           </Badge>
                         ) : null}
                       </TableCell>
@@ -167,27 +168,19 @@ export function UsersPage() {
                                 {u.disabled ? t('users.enable') : t('users.disable')}
                               </DropdownMenuItem>
                               {me.kutup ? (
-                                <DropdownMenuItem
-                                  onSelect={() => {
-                                    const allow = !u.oidc_linked && !u.oidc_link_ok
-                                    const names = { name: u.username, provider: me.kutup }
-                                    void act(
-                                      () => api.updateUser(u.id, { oidc_link: allow }),
-                                      allow
-                                        ? t('users.linkAllowedToast', names)
-                                        : u.oidc_linked
-                                          ? t('users.unlinkedToast', names)
-                                          : t('users.linkDisallowedToast', names),
-                                    )
-                                  }}
-                                >
-                                  {u.oidc_linked || u.oidc_link_ok ? <Link2Off /> : <Link2 />}
-                                  {u.oidc_linked
-                                    ? t('users.unlink', { provider: me.kutup })
-                                    : u.oidc_link_ok
-                                      ? t('users.disallowLink')
-                                      : t('users.allowLink', { provider: me.kutup })}
-                                </DropdownMenuItem>
+                                u.kutup_linked ? (
+                                  <DropdownMenuItem
+                                    onSelect={() => void act(() => api.unlinkUserKutup(u.id), t('kutup.adminUnlinked', { name: u.username }))}
+                                  >
+                                    <Link2Off />
+                                    {t('kutup.adminUnlink')}
+                                  </DropdownMenuItem>
+                                ) : (
+                                  <DropdownMenuItem onSelect={() => setPending({ kind: 'link', user: u })}>
+                                    <Link2 />
+                                    {t('kutup.adminLink')}
+                                  </DropdownMenuItem>
+                                )
                               ) : null}
                               <DropdownMenuItem onSelect={() => setPending({ kind: 'limits', user: u })}>
                                 <Gauge />
@@ -233,6 +226,8 @@ export function UsersPage() {
         onClose={() => setPending(null)}
         onSubmit={(u, p) => act(() => api.updateUser(u.id, { password: p }), t('users.passphraseSet', { name: u.username }))}
       />
+
+      <LinkKutupDialog user={pending?.kind === 'link' ? pending.user : null} onClose={() => setPending(null)} onLinked={load} />
 
       <Dialog open={pending?.kind === 'delete'} onOpenChange={(o) => !o && setPending(null)}>
         <DialogContent>
@@ -400,6 +395,73 @@ function ResetPassphraseDialog({
               {t('common.cancel')}
             </Button>
             <Button type="submit">{t('users.setPassphrase')}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Links a user to a Kutup account by the account's subject (its stable ID at the provider). */
+function LinkKutupDialog({ user, onClose, onLinked }: { user: AdminUser | null; onClose: () => void; onLinked: () => void }) {
+  const { t } = useTranslation()
+  const [subject, setSubject] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    setSubject('')
+    setError(null)
+  }, [user])
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!user) return
+    setBusy(true)
+    setError(null)
+    try {
+      await api.linkUserKutup(user.id, subject.trim())
+      toast.success(t('kutup.adminLinked', { name: user.username }))
+      onLinked()
+      onClose()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('kutup.link_failed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open={user !== null} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t('kutup.adminLinkTitle', { name: user?.username })}</DialogTitle>
+          <DialogDescription>{t('kutup.adminLinkDescription')}</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4" onSubmit={submit}>
+          <Field label={t('kutup.subject')} required>
+            {(p) => (
+              <Input
+                {...p}
+                value={subject}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                maxLength={255}
+                className="font-mono"
+                onChange={(e) => setSubject(e.target.value)}
+                required
+                autoFocus
+              />
+            )}
+          </Field>
+          {error ? <Alert variant="error">{error}</Alert> : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="submit" disabled={busy || subject.trim() === ''}>
+              {t('kutup.adminLinkSave')}
+            </Button>
           </DialogFooter>
         </form>
       </DialogContent>

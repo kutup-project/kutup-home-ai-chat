@@ -63,11 +63,12 @@ export const api = {
   me: () => request<Me>('GET', '/me'),
   login: (username: string, password: string) =>
     request<void>('POST', '/login', { username, password }),
-  logout: () => request<void>('POST', '/logout'),
+  /** Ends the session; `redirect` is where to go next to end the sign-in provider's session too. */
+  logout: () => request<{ redirect: string | null }>('POST', '/logout'),
   changePassword: (current: string, next: string) =>
     request<void>('POST', '/me/password', { current, new: next }),
   /** Starts linking the signed-in user to their provider account; go to `url` next. */
-  kutupLink: () => request<{ url: string }>('POST', '/me/kutup-link'),
+  startKutupLink: () => request<{ url: string }>('POST', '/me/kutup-link'),
   models: () => request<Models>('GET', '/models'),
 
   conversations: () => request<Conversation[]>('GET', '/conversations'),
@@ -97,9 +98,12 @@ export const api = {
   clearUserLimits: (id: number) => request<void>('DELETE', `/admin/users/${id}/limits`),
   createUser: (username: string, password: string, is_admin: boolean) =>
     request<AdminUser>('POST', '/admin/users', { username, password, is_admin }),
-  updateUser: (id: number, patch: { is_admin?: boolean; disabled?: boolean; password?: string; oidc_link?: boolean }) =>
+  updateUser: (id: number, patch: { is_admin?: boolean; disabled?: boolean; password?: string }) =>
     request<AdminUser>('PATCH', `/admin/users/${id}`, patch),
   deleteUser: (id: number) => request<void>('DELETE', `/admin/users/${id}`),
+  /** Links a user to the provider account with this subject (its stable ID). */
+  linkUserKutup: (id: number, subject: string) => request<void>('PUT', `/admin/users/${id}/kutup-link`, { subject }),
+  unlinkUserKutup: (id: number) => request<void>('DELETE', `/admin/users/${id}/kutup-link`),
   feedback: (status: 'open' | 'resolved') => request<FeedbackItem[]>('GET', `/admin/feedback?status=${status}`),
   resolveFeedback: (id: number, resolution: 'done' | 'dismissed') =>
     request<void>('POST', `/admin/feedback/${id}/resolve`, { resolution }),

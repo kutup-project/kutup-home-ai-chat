@@ -26,35 +26,6 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
 
   const mismatch = again.length > 0 && next !== again
 
-  // outcome of linking the sign-in provider's account (the callback lands here)
-  const [params, setParams] = useSearchParams()
-  const linkOutcome = params.get('kutup_link')
-  useEffect(() => {
-    if (!linkOutcome) return
-    const text = t(`settings.link_${linkOutcome}`, { defaultValue: t('settings.linkFailed') })
-    if (linkOutcome === 'ok') toast.success(text)
-    else toast.error(text)
-    setParams(
-      (p) => {
-        p.delete('kutup_link')
-        return p
-      },
-      { replace: true },
-    )
-  }, [linkOutcome, setParams, t])
-  const linked = me.user.oidc_linked || linkOutcome === 'ok'
-  const [linking, setLinking] = useState(false)
-  const link = async () => {
-    setLinking(true)
-    try {
-      const { url } = await api.kutupLink()
-      window.location.href = url
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('settings.linkFailed'))
-      setLinking(false)
-    }
-  }
-
   const changePassword = async (e: FormEvent) => {
     e.preventDefault()
     if (next !== again) return
@@ -150,18 +121,7 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
           </Card>
         </Section>
 
-        {me.kutup ? (
-          <Section
-            title={t('settings.link', { name: me.kutup })}
-            description={t(linked ? 'settings.linked' : 'settings.linkDescription', { name: me.kutup })}
-          >
-            {linked ? null : (
-              <Button variant="outline" onClick={() => void link()} disabled={linking}>
-                {t('settings.linkAction', { name: me.kutup })}
-              </Button>
-            )}
-          </Section>
-        ) : null}
+        {me.kutup ? <KutupSection label={me.kutup.label} linked={me.kutup.linked} /> : null}
 
         <Section title={t('settings.session')}>
           <Button variant="outline" onClick={onSignOut}>
@@ -170,5 +130,58 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
         </Section>
       </PageBody>
     </div>
+  )
+}
+
+/** Linking this user to a Kutup account ("Sign in with Kutup"); the outcome comes back as `?kutup_link=`. */
+function KutupSection({ label, linked: linkedAtLoad }: { label: string; linked: boolean }) {
+  const { t } = useTranslation()
+  const [params, setParams] = useSearchParams()
+  const [linked, setLinked] = useState(linkedAtLoad)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const outcome = params.get('kutup_link')
+  useEffect(() => {
+    if (!outcome) return
+    if (outcome === 'linked') {
+      setLinked(true)
+      toast.success(t('kutup.link_linked'))
+    } else {
+      setError(t(`kutup.link_${outcome}`, { defaultValue: t('kutup.link_failed') }))
+    }
+    setParams(
+      (p) => {
+        p.delete('kutup_link')
+        return p
+      },
+      { replace: true },
+    )
+  }, [outcome, setParams, t])
+
+  const link = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      const { url } = await api.startKutupLink()
+      window.location.href = url
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('kutup.link_failed'))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Section title={t('kutup.title', { name: label })} description={t('kutup.description', { name: label })}>
+      <div className="space-y-3">
+        <p className="text-sm">{linked ? t('kutup.linked', { name: label }) : t('kutup.notLinked')}</p>
+        {error ? <Alert variant="error">{error}</Alert> : null}
+        {linked ? null : (
+          <Button variant="outline" onClick={() => void link()} disabled={busy}>
+            {t('kutup.link', { name: label })}
+          </Button>
+        )}
+      </div>
+    </Section>
   )
 }
