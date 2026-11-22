@@ -1,0 +1,4 @@
+# Patched versions of transitive dependencies (Dependabot / pnpm audit).
+overrides:
+  katex: '>=0.18.2'
+  postcss-selector-parser: '>=6.1.5'

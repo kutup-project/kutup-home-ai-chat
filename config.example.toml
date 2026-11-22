@@ -1,0 +1,28 @@
+# kutup-ai-chat configuration (default /etc/kutup-ai-chat/config.toml, or pass the path as first argument).
+# The upstream API key is NOT stored here: set KUTUP_AI_CHAT_UPSTREAM_KEY in the environment
+# (systemd: EnvironmentFile=/etc/kutup-ai-chat/env, mode 600).
+
+listen = "0.0.0.0:8090"                       # default 127.0.0.1:8090
+db = "/var/lib/kutup-ai-chat/kutup-ai-chat.db"
+static_dir = "/usr/local/share/kutup-ai-chat/web"  # built frontend (web/dist); omit to serve only /api
+
+# Origins allowed to make state-changing requests (exact match, no trailing slash).
+allowed_origins = ["https://chat.example.com"]
+cookie_secure = true                          # false only for plain-http local development
+session_days = 30
+
+[upstream]
+base_url = "https://llm.example.com/v1"  # any OpenAI-compatible endpoint
+default_model = "provider/model"
+# system_prompt = "You are a helpful assistant."  # default for chats without their own prompt
+read_timeout_secs = 300                       # a stream that sends nothing for this long fails
+
+[tools]
+# searxng_url = "https://search.example.com"   # web_search (JSON format enabled)
+web_fetch = true                              # read public pages (and PDFs with crawl_url)
+# crawl_url = "http://crawl.example.com:3002"  # kutup-crawl: pages that need JavaScript, PDFs;
+                                              # its key goes in KUTUP_AI_CHAT_CRAWL_KEY
+# pdf_pages = true                            # PDF pages as images (needs crawl_url and a vision model)
+search_results = 8
+fetch_chars = 15000
+max_rounds = 6

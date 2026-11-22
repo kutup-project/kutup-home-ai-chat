@@ -1,0 +1,101 @@
+# Files and code runner: design note
+
+Status: **planned, not implemented**. Two phases: files first, then the code runner.
+
+## Goal
+
+Upload a file, ask the model to change it (convert, clean up, chart, …), come back a day later in
+the same chat and ask for another change. The model works with the files through a sandboxed
+`run_code` tool; every result is kept as a new version.
+
+## Design
+
+### Files live in the chat, the sandbox only gets copies
+
+- The sandbox is disposable (minutes). Files belong to the conversation and stay until it is
+  deleted.
+- Each `run_code` call names the files it needs; the chat copies them into a fresh workspace,
+  runs the code, then collects new or changed files and stores them as new versions.
+- Every request tells the model which files the chat has (name, version, size, date), so it can
+  pick up a file from yesterday although the sandbox and the Python session are gone.
+- A changed file becomes a new version (`report.v2.xlsx`); older versions stay downloadable and
+  count toward the quota.
+
+### Storage: plain files in a folder, not S3
+
+- Files are kept **unencrypted in ordinary folders**, so they can be browsed, synced and backed up
+  with normal tools; no object-storage server, keys or buckets to run.
+- Location: a configurable data directory (`files_dir`, for example `/srv/data/chat`). Put it on
+  its own volume, outside the application's root disk, so the files outlive a reinstall and a
+  full volume cannot fill the system disk.
+- Readable layout: `<files_dir>/<user>/<conversation-slug>/<name>` with versions as
+  `<name>.vN.<ext>`.
+- SQLite holds only an index (conversation, versions, sizes, author). Losing it loses no files.
+- Storage goes through one small interface (save / read / delete a version), so an S3 backend can
+  be added later if needed.
+- Only the chat writes its directory; other apps sharing the volume get their own subfolder
+  (simple rule against write conflicts).
+- The directory must be writable by the service user. If the app runs in a container with mapped
+  user ids, the owner on the host is the mapped id.
+
+### Limits at two levels
+
+- **Disk:** a dedicated volume of a fixed size is the hard ceiling (suggested start: 50 GB).
+- **Chat (defaults, configurable):** max file size **50 MB**; **2 GB per user** (an admin can
+  change it per user, like the usage limits); deleting a conversation deletes its files.
+  Uploads and saves over a limit are refused with a clear message before the disk cap is reached.
+
+### Backups
+
+- The data directory is separate from the database and from the system disk, so it needs its own
+  backup job (for example a nightly `restic` or `rsync` run to another machine). Whole-system
+  backup tools often skip separately mounted volumes; check that yours includes it.
+
+### Code runner: a VM-level boundary plus gVisor, Python stateful per chat
+
+- The code is written by the model, possibly steered by a web page it has read, so it is
+  **untrusted**. It never runs in the chat's own process, container or host: an ordinary
+  container shares the host kernel, and one kernel bug would expose the chat database, the
+  upstream API key and everything else on that host.
+- The runner is a separate service, **kutup-sandbox**, on its own virtual machine (own kernel),
+  and starts each run inside a **gVisor** (`runsc`) sandbox or an equivalent user-space-kernel /
+  microVM sandbox: two independent walls. gVisor needs no nested virtualisation, so this works
+  on small hardware.
+- kutup-sandbox is a small HTTP API with key authentication (`sandbox_url` in the chat's config,
+  the key in the environment). Its network policy should accept connections only from the chat.
+- Defaults per run: ~30 s, 512 MB RAM, 1 CPU, 100 MB disk, **no network** (packages are baked
+  into the image).
+- Languages first: **Python** (numpy, pandas, matplotlib, sympy) and **bash**.
+- **Stateful Python per conversation**: variables survive between steps; the process stops after
+  ~10 min idle. Files carry the work across days.
+- Audit log of every run (code, output, duration) in SQLite.
+- Sizing guide for the runner VM: 2 GB RAM, 2 vCPU and 10 GB disk are enough for 2–3
+  conversations running code at once.
+
+### In the chat
+
+- Tool `run_code {language, code, files}` → stdout, stderr, exit code, new files.
+- Images the code produces (charts) are shown in the reply and passed to the model through the
+  same image path as `pdf_pages`, so it can check its own plot.
+- UI step "Ran Python · 0.4 s", expandable to code and output; files listed with download links.
+
+## Considered and not chosen
+
+- **S3-compatible object storage** (e.g. SeaweedFS): one more server, keys and buckets for no
+  gain at this scale; plain folders are easier to browse and back up.
+- **AgentFS** (tursodatabase/agentfs): per-agent SQLite filesystem with copy-on-write, KV and a
+  tool-call audit log. Beta; its `agentfs run` only redirects file writes (no CPU/memory/network
+  limits). Idea kept (versioned workspace, audit log).
+- **E2B** (Firecracker): strongest isolation, heavy to self-host (Nomad/Consul).
+- **Microsandbox** (libkrun microVM): light, but needs KVM, i.e. nested virtualisation inside a
+  VM or a daemon directly on the host.
+- **Daytona** (gVisor/Kata): open-source status unclear.
+- **Piston / Judge0**: Docker-based runners, no file/image flow.
+- **bubblewrap / nsjail in a container**: shared host kernel.
+
+## Implementation order
+
+1. Data volume and its backup job.
+2. File uploads and versions in the chat.
+3. kutup-sandbox on its own VM with gVisor.
+4. `run_code` tool connecting them.
