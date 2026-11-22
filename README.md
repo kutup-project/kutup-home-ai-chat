@@ -29,6 +29,12 @@ prebuilt binaries yet, and the configuration and API may still change.
 - **Sign-in with an OpenID Connect provider** (optional, `[oidc]`): next to or instead of
   passphrases; admin rights and access can follow the provider's groups, and signing out also
   ends the provider's session.
+- **App switcher** (with `[oidc]` and kutup-home-accounts): a menu next to the account menu
+  with every app the signed-in person may open. The server asks kutup-home-accounts with this
+  app's client secret, for users linked to an account that has signed in to this app at least
+  once, however the current session began. A change there shows within a minute, on the next
+  page load. When accounts cannot answer, the last list stays for up to 15 minutes, then the
+  menu is empty; the app itself is unaffected.
 - **Chats:** streaming with the model's "thinking", stop, edit & resend, retry, per-chat model and
   system prompt, Markdown with code highlighting, math (KaTeX) and Mermaid diagrams, Markdown
   export, full-text search in your own messages. The reply is still saved if the browser
@@ -247,6 +253,7 @@ Everything under `/api` is JSON and needs the session cookie unless noted.
 | GET | `/auth/kutup/login?next=/path` | starts an OIDC sign-in (redirect to the provider) |
 | GET | `/auth/kutup/callback` | the provider's redirect back → session cookie |
 | GET | `/api/me` | current user, default model, version, whether web tools are configured, `kutup`: `{label, linked}` when OIDC is configured |
+| GET | `/api/apps` | the app switcher's list → `{current, apps: [{id, name, url, kind, icon}]}`; empty without a linked account |
 | POST | `/api/me/password` | `{current, new}`; signs out other sessions |
 | GET | `/api/me/usage` | the caller's usage per window and the limits that apply |
 | POST | `/api/me/kutup-link` | starts linking the caller to their provider account → `{url}` to go to; the outcome comes back as `/settings?kutup_link=linked\|in_use\|already_linked\|denied\|failed` |

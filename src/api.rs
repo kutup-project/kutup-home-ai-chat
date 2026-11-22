@@ -76,6 +76,7 @@ pub fn router(st: AppState) -> Router {
         .route("/auth-options", get(auth_options))
         .route("/logout", post(logout))
         .route("/me", get(me))
+        .route("/apps", get(my_apps))
         .route("/me/password", post(change_password))
         .route("/me/usage", get(my_usage))
         .route("/me/kutup-link", post(kutup_link))
@@ -327,6 +328,17 @@ async fn logout(u: CurrentUser, State(st): State<AppState>) -> ApiResult<Respons
     };
     let cookie = auth::session_cookie("", 0, st.cfg.cookie_secure);
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "redirect": redirect }))).into_response())
+}
+
+/// The app switcher's list: what the linked account may open, as the sign-in provider says. It
+/// does not matter how this session began. No link, no provider or no answer: no menu.
+async fn my_apps(u: CurrentUser, State(st): State<AppState>) -> ApiResult<Json<kutup_home_oidc_client::Apps>> {
+    let Some(oidc) = &st.oidc else { return Ok(Json(Default::default())) };
+    let Some(subject) = db::user_oidc_subject(&st.pool, u.user.id).await? else { return Ok(Json(Default::default())) };
+    Ok(Json(oidc.apps(&subject).await.unwrap_or_else(|e| {
+        tracing::warn!("app switcher: {e}");
+        Default::default()
+    })))
 }
 
 async fn me(u: CurrentUser, State(st): State<AppState>) -> Json<Value> {

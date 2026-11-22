@@ -12,10 +12,12 @@ import { SettingsPage } from './pages/SettingsPage'
 import { UsersPage } from './pages/UsersPage'
 import type { Conversation, Me } from './types'
 import { AppShell, SidebarNavLink } from './ui/components/app-shell'
+import { AppSwitcher } from './ui/components/app-switcher'
 import { Button } from './ui/components/button'
 import { Input } from './ui/components/input'
 import { LoadingPanel } from './ui/components/states'
 import { UserMenu } from './ui/components/user-menu'
+import { useAppList } from './ui/lib/use-app-list'
 
 export function App() {
   const [me, setMe] = useState<Me | null | undefined>(undefined)
@@ -97,6 +99,7 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
     [items, loaded, upsert, remove, rename],
   )
 
+  const apps = useAppList(api.apps)
   const signOut = () => {
     void api
       .logout()
@@ -142,6 +145,7 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
           </div>
         }
         headerStart={<ChatSearchBox />}
+        switcher={<AppSwitcher list={apps} />}
         headerEnd={
           <UserMenu
             name={me.user.username}

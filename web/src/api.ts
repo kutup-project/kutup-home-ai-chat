@@ -17,6 +17,7 @@ import type {
   MyUsage,
   UserLimits,
 } from './types'
+import type { AppList } from './ui/components/app-switcher'
 
 export class ApiError extends Error {
   constructor(
@@ -68,6 +69,8 @@ export const api = {
   changePassword: (current: string, next: string) =>
     request<void>('POST', '/me/password', { current, new: next }),
   /** Starts linking the signed-in user to their provider account; go to `url` next. */
+  /** The app switcher's list; empty without a linked Kutup account. */
+  apps: () => request<AppList>('GET', '/apps'),
   startKutupLink: () => request<{ url: string }>('POST', '/me/kutup-link'),
   models: () => request<Models>('GET', '/models'),
 

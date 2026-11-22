@@ -122,6 +122,28 @@ async fn sign_in(app: &App, next: &str) -> Response {
 }
 
 #[tokio::test]
+async fn app_switcher() {
+    let app = app().await;
+    assert_eq!(get(&app.router, "/api/apps", None).await.status(), StatusCode::UNAUTHORIZED);
+    // not linked: no menu, and the provider is not asked
+    let (id, session) = local_user(&app.st, "carol", false).await;
+    app.provider.set_apps("sub-carol", json!([{"id": "chat", "name": "This app", "url": ORIGIN, "kind": "oidc", "icon": null}]));
+    let empty = json_of(get(&app.router, "/api/apps", Some(&session)).await).await;
+    assert_eq!((empty, app.provider.apps_requests()), (json!({"current": "", "apps": []}), 0));
+    // linked: the list, also for this passphrase session
+    db::link_oidc(&app.st.pool, id, "sub-carol", now()).await.unwrap().unwrap();
+    let menu = json_of(get(&app.router, "/api/apps", Some(&session)).await).await;
+    assert_eq!((menu["current"].as_str(), menu["apps"][0]["id"].as_str()), (Some("chat"), Some("chat")));
+    // a provider that cannot answer costs the menu, not the request
+    let (other, session) = local_user(&app.st, "dave", false).await;
+    db::link_oidc(&app.st.pool, other, "sub-dave", now()).await.unwrap().unwrap();
+    app.provider.set_apps("sub-dave", Value::Null);
+    let r = get(&app.router, "/api/apps", Some(&session)).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(json_of(r).await, json!({"current": "", "apps": []}));
+}
+
+#[tokio::test]
 async fn sign_in_session_and_sign_out() {
     let app = app().await;
     app.provider.sign_in_as("sub-alice", "alice", &["admins"]);
