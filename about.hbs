@@ -1,0 +1,20 @@
+The kutup-ai-chat binary contains the following Rust crates.
+SQLite, which the libsqlite3-sys crate compiles in, is in the public domain.
+
+Licences (number of crates):
+{{#each overview}}{{#unless (eq id "AGPL-3.0-only")}}
+  {{{name}}} ({{id}}): {{count}}
+{{~/unless}}{{/each}}
+
+{{#each licenses}}{{#unless (eq id "AGPL-3.0-only")}}
+--------------------------------------------------------------------------------
+{{{name}}} ({{id}})
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}{{#if crate.repository}}  {{{crate.repository}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/unless}}{{/each}}

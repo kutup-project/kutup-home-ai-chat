@@ -1,0 +1,23 @@
+# cargo-about configuration for the Rust part of THIRD-PARTY-LICENSES.txt
+# (see scripts/third-party-licenses.sh).
+
+# The platforms the binary is built for; crates used only elsewhere (Windows, macOS, wasm) are left out.
+targets = ["x86_64-unknown-linux-musl", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-musl", "aarch64-unknown-linux-gnu"]
+# What ends up in the binary: no build scripts' or tests' dependencies.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Licences accepted for dependencies. A dependency under another licence makes generation fail.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "CDLA-Permissive-2.0",
+]
+
+# This project itself (left out of the output by the template).
+[kutup-ai-chat]
+accepted = ["AGPL-3.0-only"]
