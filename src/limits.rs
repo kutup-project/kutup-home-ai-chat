@@ -150,21 +150,21 @@ impl Usage {
     }
 }
 
-const COLS: &str = "unlimited, hour_tokens, day_tokens, week_tokens, month_tokens, \
-     hour_messages, day_messages, week_messages, month_messages, max_output_tokens";
+macro_rules! limit_cols {
+    () => {
+        "unlimited, hour_tokens, day_tokens, week_tokens, month_tokens, \
+     hour_messages, day_messages, week_messages, month_messages, max_output_tokens"
+    };
+}
 
 pub async fn default_limits(pool: &SqlitePool) -> sqlx::Result<Limits> {
-    sqlx::query_as(&format!(
-        "SELECT {COLS} FROM limit_profiles WHERE user_id IS NULL"
-    ))
+    sqlx::query_as(concat!("SELECT ", limit_cols!(), " FROM limit_profiles WHERE user_id IS NULL"))
     .fetch_one(pool)
     .await
 }
 
 pub async fn user_override(pool: &SqlitePool, user_id: i64) -> sqlx::Result<Option<Limits>> {
-    sqlx::query_as(&format!(
-        "SELECT {COLS} FROM limit_profiles WHERE user_id = ?"
-    ))
+    sqlx::query_as(concat!("SELECT ", limit_cols!(), " FROM limit_profiles WHERE user_id = ?"))
     .bind(user_id)
     .fetch_optional(pool)
     .await
@@ -212,9 +212,9 @@ pub async fn clear_override(pool: &SqlitePool, user_id: i64) -> sqlx::Result<()>
 }
 
 fn bind_all<'q>(
-    q: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>>,
+    q: sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments>,
     l: &Limits,
-) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments<'q>> {
+) -> sqlx::query::Query<'q, sqlx::Sqlite, sqlx::sqlite::SqliteArguments> {
     q.bind(l.hour_tokens)
         .bind(l.day_tokens)
         .bind(l.week_tokens)

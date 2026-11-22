@@ -14,6 +14,8 @@ mod admin;
 mod api;
 mod auth;
 mod compaction;
+#[cfg(test)]
+mod compat_tests;
 mod config;
 mod db;
 mod error;

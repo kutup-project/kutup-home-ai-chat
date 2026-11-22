@@ -60,7 +60,7 @@ docs/        design notes
 
 ## Requirements
 
-- Rust 1.88 or newer (`rust-version` in `Cargo.toml`); a C compiler for the bundled SQLite.
+- Rust 1.94 or newer (`rust-version` in `Cargo.toml`); a C compiler for the bundled SQLite.
   For the static binary: the `x86_64-unknown-linux-musl` target and a musl C toolchain
   (`rustup target add x86_64-unknown-linux-musl`; on Alpine `apk add musl-dev` is enough).
 - Node.js 22.12 or newer and pnpm (the lock file is `web/pnpm-lock.yaml`, format 9; `corepack enable`

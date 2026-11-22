@@ -161,19 +161,21 @@ pub async fn search(
     let Some(expr) = fts_query(q) else {
         return Ok(Vec::new());
     };
-    let snippet = format!("snippet(messages_fts, 0, '{MARK_START}', '{MARK_END}', '…', 16)");
-    sqlx::query_as(&format!(
-        "SELECT c.public_id AS conversation_id, c.title, m.id AS message_id, m.role, m.created_at, {snippet} AS snippet
+    sqlx::query_as(
+        "SELECT c.public_id AS conversation_id, c.title, m.id AS message_id, m.role, m.created_at,
+                snippet(messages_fts, 0, ?4, ?5, '…', 16) AS snippet
          FROM messages_fts
          JOIN messages m ON m.id = messages_fts.rowid
          JOIN conversations c ON c.id = m.conversation_id
          WHERE messages_fts MATCH ?1 AND c.user_id = ?2
          ORDER BY bm25(messages_fts), m.created_at DESC
-         LIMIT ?3"
-    ))
+         LIMIT ?3",
+    )
     .bind(expr)
     .bind(user_id)
     .bind(limit)
+    .bind(MARK_START.to_string())
+    .bind(MARK_END.to_string())
     .fetch_all(pool)
     .await
 }

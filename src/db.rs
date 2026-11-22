@@ -78,7 +78,9 @@ pub struct OidcSession<'a> {
     pub id_token: &'a str,
 }
 
-const USER_SELECT: &str = "SELECT u.id, u.username, u.is_admin, u.disabled, u.created_at, u.last_login_at,
+macro_rules! user_select {
+    () => {
+        "SELECT u.id, u.username, u.is_admin, u.disabled, u.created_at, u.last_login_at,
         (SELECT COUNT(*) FROM conversations c WHERE c.user_id = u.id) AS conversations,
         COALESCE((SELECT SUM(e.prompt_tokens) FROM usage_events e WHERE e.user_id = u.id), 0) AS prompt_tokens,
         COALESCE((SELECT SUM(e.completion_tokens) FROM usage_events e WHERE e.user_id = u.id), 0) AS completion_tokens,
@@ -86,7 +88,9 @@ const USER_SELECT: &str = "SELECT u.id, u.username, u.is_admin, u.disabled, u.cr
                   WHERE e.user_id = u.id AND e.ts > CAST(strftime('%s', 'now') AS INTEGER) - 86400), 0) AS tokens_24h,
         EXISTS (SELECT 1 FROM limit_profiles l WHERE l.user_id = u.id) AS has_limits,
         u.oidc_sub IS NOT NULL AS kutup_linked
-     FROM users u";
+     FROM users u"
+    };
+}
 
 pub async fn user_count(pool: &SqlitePool) -> sqlx::Result<i64> {
     Ok(sqlx::query_as::<_, (i64,)>("SELECT COUNT(*) FROM users")
@@ -96,13 +100,13 @@ pub async fn user_count(pool: &SqlitePool) -> sqlx::Result<i64> {
 }
 
 pub async fn list_users(pool: &SqlitePool) -> sqlx::Result<Vec<User>> {
-    sqlx::query_as(&format!("{USER_SELECT} ORDER BY u.username"))
+    sqlx::query_as(concat!(user_select!(), " ORDER BY u.username"))
         .fetch_all(pool)
         .await
 }
 
 pub async fn get_user(pool: &SqlitePool, id: i64) -> sqlx::Result<Option<User>> {
-    sqlx::query_as(&format!("{USER_SELECT} WHERE u.id = ?"))
+    sqlx::query_as(concat!(user_select!(), " WHERE u.id = ?"))
         .bind(id)
         .fetch_optional(pool)
         .await
@@ -368,15 +372,25 @@ pub struct NewReply {
     pub context_tokens: Option<i64>,
 }
 
-const CONV_COLS: &str = "id, public_id, title, model, system_prompt, created_at, updated_at";
-const MSG_COLS: &str = "id, role, content, reasoning, model, status, error, prompt_tokens, completion_tokens, created_at, tools, context_tokens";
+macro_rules! conv_cols {
+    () => {
+        "id, public_id, title, model, system_prompt, created_at, updated_at"
+    };
+}
+macro_rules! msg_cols {
+    () => {
+        "id, role, content, reasoning, model, status, error, prompt_tokens, completion_tokens, created_at, tools, context_tokens"
+    };
+}
 
 pub async fn list_conversations(
     pool: &SqlitePool,
     user_id: i64,
 ) -> sqlx::Result<Vec<Conversation>> {
-    sqlx::query_as(&format!(
-        "SELECT {CONV_COLS} FROM conversations WHERE user_id = ? ORDER BY updated_at DESC, id DESC"
+    sqlx::query_as(concat!(
+        "SELECT ",
+        conv_cols!(),
+        " FROM conversations WHERE user_id = ? ORDER BY updated_at DESC, id DESC"
     ))
     .bind(user_id)
     .fetch_all(pool)
@@ -388,8 +402,10 @@ pub async fn get_conversation(
     user_id: i64,
     id: i64,
 ) -> sqlx::Result<Option<Conversation>> {
-    sqlx::query_as(&format!(
-        "SELECT {CONV_COLS} FROM conversations WHERE id = ? AND user_id = ?"
+    sqlx::query_as(concat!(
+        "SELECT ",
+        conv_cols!(),
+        " FROM conversations WHERE id = ? AND user_id = ?"
     ))
     .bind(id)
     .bind(user_id)
@@ -420,9 +436,10 @@ pub async fn create_conversation(
     system_prompt: Option<&str>,
     now: i64,
 ) -> sqlx::Result<Conversation> {
-    sqlx::query_as(&format!(
+    sqlx::query_as(concat!(
         "INSERT INTO conversations (public_id, user_id, title, model, system_prompt, created_at, updated_at)
-         VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?) RETURNING {CONV_COLS}"
+         VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?) RETURNING ",
+        conv_cols!()
     ))
     .bind(user_id)
     .bind(title)
@@ -474,9 +491,7 @@ pub async fn update_conversation(
             .execute(&mut *tx)
             .await?;
     }
-    let conv = sqlx::query_as(&format!(
-        "SELECT {CONV_COLS} FROM conversations WHERE id = ?"
-    ))
+    let conv = sqlx::query_as(concat!("SELECT ", conv_cols!(), " FROM conversations WHERE id = ?"))
     .bind(id)
     .fetch_optional(&mut *tx)
     .await?;
@@ -506,8 +521,10 @@ pub async fn conversation_ids(pool: &SqlitePool, user_id: i64) -> sqlx::Result<V
 // belongs to the current user (via get_conversation).
 
 pub async fn messages(pool: &SqlitePool, conversation_id: i64) -> sqlx::Result<Vec<Message>> {
-    sqlx::query_as(&format!(
-        "SELECT {MSG_COLS} FROM messages WHERE conversation_id = ? ORDER BY id"
+    sqlx::query_as(concat!(
+        "SELECT ",
+        msg_cols!(),
+        " FROM messages WHERE conversation_id = ? ORDER BY id"
     ))
     .bind(conversation_id)
     .fetch_all(pool)
@@ -521,8 +538,9 @@ pub async fn add_user_message(
     now: i64,
 ) -> sqlx::Result<Message> {
     let mut tx = pool.begin().await?;
-    let msg = sqlx::query_as(&format!(
-        "INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'user', ?, ?) RETURNING {MSG_COLS}"
+    let msg = sqlx::query_as(concat!(
+        "INSERT INTO messages (conversation_id, role, content, created_at) VALUES (?, 'user', ?, ?) RETURNING ",
+        msg_cols!()
     ))
     .bind(conversation_id)
     .bind(content)
@@ -545,10 +563,11 @@ pub async fn add_reply(
     now: i64,
 ) -> sqlx::Result<Message> {
     let mut tx = pool.begin().await?;
-    let msg = sqlx::query_as(&format!(
+    let msg = sqlx::query_as(concat!(
         "INSERT INTO messages (conversation_id, role, content, reasoning, model, status, error,
                                prompt_tokens, completion_tokens, created_at, tools, context_tokens)
-         VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING {MSG_COLS}"
+         VALUES (?, 'assistant', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING ",
+        msg_cols!()
     ))
     .bind(conversation_id)
     .bind(&r.content)
