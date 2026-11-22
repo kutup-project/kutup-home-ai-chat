@@ -94,8 +94,10 @@ type Mermaid = (typeof import('mermaid'))['default']
 let mermaidPromise: Promise<Mermaid> | null = null
 function loadMermaid(): Promise<Mermaid> {
   mermaidPromise ??= import('mermaid').then(({ default: m }) => {
-    // diagram source comes from model output: keep mermaid's strict mode
-    m.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' })
+    // diagram source comes from model output: keep mermaid's strict mode.
+    // layout: the ELK engine (elkjs, EPL-2.0, ~1.4 MB) is left out of the build (vite.config.ts),
+    // so dagre lays out every diagram, also one that asks for ELK.
+    m.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default', layout: 'dagre' })
     return m
   })
   return mermaidPromise
