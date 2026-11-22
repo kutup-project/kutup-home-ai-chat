@@ -59,3 +59,5 @@ summary_max_tokens = 4096                     # upper bound for the summary
 # admin_group = "admins"        # members are admins here, others are not, at every sign-in; "" = leave admin rights alone
 # allowed_groups = []           # only members of these groups may sign in; empty = everyone
 # session_hours = 24            # a session that began with this sign-in ends after this, used or not
+# # ca_file = "/etc/kutup-ai-chat/provider-ca.pem"  # unset by default: PEM certificate of the CA of a provider
+#                               # whose certificate is not from a public CA (e.g. a reverse proxy's internal CA)

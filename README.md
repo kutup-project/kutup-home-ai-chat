@@ -162,6 +162,7 @@ error. Secrets come from the environment, not from the file:
 | `oidc.admin_group` | `admins` | members of this group are admins here, others are not (applied at every sign-in); `""` leaves admin rights as they are set here |
 | `oidc.allowed_groups` | `[]` | only members of these groups may sign in; empty = everyone |
 | `oidc.session_hours` | `24` | a session that began with the provider's sign-in ends after this, used or not |
+| `oidc.ca_file` | unset | PEM file with the certificate of the CA that issued the provider's certificate, when that is a private CA (see below) |
 
 ### Sign-in with an OpenID Connect provider
 
@@ -169,6 +170,12 @@ Without `[oidc]` there is only the username + passphrase form. With it, the sign
 "Sign in with …" button. The client is the shared crate
 [kutup-home-oidc-client](https://github.com/kutupbt/kutup-home-oidc-client): authorization code
 flow with PKCE, scopes `openid profile email groups`, ID tokens signed with ES256.
+
+The provider must be reachable over HTTPS from this server. Its certificate is checked against
+the public CAs built into the program; the system's certificate store is not used. For a provider
+whose certificate comes from a private CA (for example a reverse proxy's internal CA), set
+`ca_file` to that CA's certificate; without it every sign-in comes back with
+`login_error=unavailable`, and the log names the certificate as the reason.
 
 Register at the provider, for this client:
 
