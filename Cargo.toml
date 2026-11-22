@@ -2,12 +2,13 @@
 name = "kutup-ai-chat"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Small self-hosted chat UI for an OpenAI-compatible endpoint: static frontend + Rust API, history in SQLite"
 license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-url = "2"
+url = "2.5.9"
 base64 = "0.22"
 p256 = { version = "0.13", features = ["ecdsa"] }
 anyhow = "1"
