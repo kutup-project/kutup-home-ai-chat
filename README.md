@@ -27,7 +27,8 @@ prebuilt binaries yet, and the configuration and API may still change.
 - **Users:** username + passphrase (argon2id), HttpOnly session cookies, admin user management.
   Every chat belongs to one user; admins see per-user chat counts and token usage.
 - **Sign-in with an OpenID Connect provider** (optional, `[oidc]`): next to or instead of
-  passphrases; admin rights and access can follow the provider's groups.
+  passphrases; admin rights and access can follow the provider's groups, and signing out also
+  ends the provider's session.
 - **Chats:** streaming with the model's "thinking", stop, edit & resend, retry, per-chat model and
   system prompt, Markdown with code highlighting, math (KaTeX) and Mermaid diagrams, Markdown
   export, full-text search in your own messages. The reply is still saved if the browser
@@ -48,8 +49,9 @@ is a design note for that, not a description of something that exists.
 ## Layout
 
 ```
-src/         Rust backend (main, config, api, admin, auth, oidc_client, db, llm, tools, prompt,
-             compaction, limits, search, feedback, error)
+src/         Rust backend (main, config, api, admin, auth, db, llm, tools, prompt, compaction,
+             limits, search, feedback, error). The OpenID Connect client is the shared crate
+             kutup-home-oidc-client (a git dependency).
 migrations/  SQLite schema (embedded in the binary, applied at start)
 web/         static frontend (pnpm)
 deploy/      systemd unit
@@ -100,15 +102,16 @@ to `/var/lib/private/kutup-ai-chat`).
 kutup-ai-chat [CONFIG]                          run the server
 kutup-ai-chat create-admin USERNAME [CONFIG]    create an admin (prompts for the passphrase)
 kutup-ai-chat reset-password USERNAME [CONFIG]  set a new passphrase, re-enable the user, sign them out everywhere
-kutup-ai-chat allow-link USERNAME [CONFIG]      let the sign-in provider's account with that username
-                                                link to this local user at its next sign-in
+kutup-ai-chat link-oidc USERNAME SUBJECT [CONFIG]  link a user to a provider account by its subject (`sub`)
+kutup-ai-chat unlink-oidc USERNAME [CONFIG]     remove that link and end the user's provider sessions
 kutup-ai-chat --help
 ```
 
 `CONFIG` defaults to `$KUTUP_AI_CHAT_CONFIG`, then `/etc/kutup-ai-chat/config.toml`. There is no
 first-run setup in the browser: the first admin is created with `create-admin`; further users
 are added by an admin on the Users page (or created at their first OIDC sign-in).
-`reset-password` is the way back in if the only admin forgets their passphrase.
+`reset-password` is the way back in if the only admin forgets their passphrase; `link-oidc` is
+the way in when `password_login = false` and no admin is linked yet.
 
 ## Configuration
 
@@ -155,29 +158,46 @@ error. Secrets come from the environment, not from the file:
 | `oidc.client_secret_file` | required in `[oidc]` | file that holds the client secret |
 | `oidc.label` | `Kutup Home` | name on the sign-in button |
 | `oidc.password_login` | `true` | keep the username + passphrase form as well |
-| `oidc.auto_create` | `true` | create a local user at the first sign-in of an unknown account |
-| `oidc.admin_group` | `admins` | members of this group are admins here, others are not (synced at each sign-in) |
+| `oidc.auto_create` | `true` | create a local user at the first sign-in of an account that is not linked to one; `false`: only accounts linked beforehand can sign in |
+| `oidc.admin_group` | `admins` | members of this group are admins here, others are not (applied at every sign-in); `""` leaves admin rights as they are set here |
 | `oidc.allowed_groups` | `[]` | only members of these groups may sign in; empty = everyone |
+| `oidc.session_hours` | `24` | a session that began with the provider's sign-in ends after this, used or not |
 
 ### Sign-in with an OpenID Connect provider
 
 Without `[oidc]` there is only the username + passphrase form. With it, the sign-in page gets a
-"Sign in with …" button. The provider must sign ID tokens with ES256 and have
-`<first allowed origin>/auth/kutup/callback` registered as redirect URI; the app asks for the
-scopes `openid profile email groups` and uses the authorization code flow with PKCE.
+"Sign in with …" button. The client is the shared crate
+[kutup-home-oidc-client](https://github.com/kutupbt/kutup-home-oidc-client): authorization code
+flow with PKCE, scopes `openid profile email groups`, ID tokens signed with ES256.
+
+Register at the provider, for this client:
+
+- redirect URI: `<first allowed origin>/auth/kutup/callback`
+- post-logout redirect URI: `<first allowed origin>/` (with the trailing slash)
 
 A local user is tied to a provider account by the account's stable subject (`sub`), never by its
 username:
 
-- An account nobody has seen yet gets a new local user named after its `preferred_username`
-  (with `auto_create`).
-- If a local user with that name already exists, the sign-in is refused. To connect the two, the
-  user signs in with their passphrase and chooses "Link … account" in Settings, or an admin allows
-  the link on the Users page (or with `kutup-ai-chat allow-link USERNAME`); the account with
-  that username is then linked at its next sign-in. Admins can also remove a link.
+- An account that is not linked to a local user gets a new one named after its
+  `preferred_username` (with `auto_create`).
+- If a local user with that name already exists, the sign-in is refused; nothing is linked by
+  name. To connect the two, the user signs in with their passphrase and chooses
+  "Link … account" in Settings, which sends them through the provider's sign-in once.
+- An admin can link a user to an account by its subject: "Link Kutup account" in the user's menu
+  on the Users page, or `kutup-ai-chat link-oidc USERNAME SUBJECT`. The subject is the account's
+  ID at the provider; this app also logs it (`sub=…`) when it refuses a sign-in. "Remove Kutup
+  link" and `unlink-oidc` remove a link and end the user's sessions that began with the
+  provider's sign-in.
 
 With `admin_group` (set by default), admin rights follow the provider at every provider sign-in:
-a linked local admin who is not in that group stops being an admin here.
+a linked local admin who is not in that group stops being an admin here. With `admin_group = ""`
+admin rights are only what is set on the Users page.
+
+A session that began with the provider's sign-in ends after `session_hours`, however active it
+is, so that changes at the provider (groups, a disabled account) reach this app. Signing out of
+such a session also signs out at the provider: the browser is sent to the provider's
+end-session endpoint with the session's ID token (`id_token_hint`) and comes back to the
+post-logout redirect URI. Passphrase sessions are not affected by either.
 
 ## Development
 
@@ -216,13 +236,13 @@ Everything under `/api` is JSON and needs the session cookie unless noted.
 | GET | `/healthz` | `ok`; no authentication |
 | GET | `/api/auth-options` | `{password, kutup}`: which sign-in methods the sign-in page offers; no authentication |
 | POST | `/api/login` | `{username, password}` → session cookie |
-| POST | `/api/logout` | ends the session |
+| POST | `/api/logout` | ends the session → `{redirect}`: the provider's sign-out URL for a session that began with OIDC sign-in, else `null` |
 | GET | `/auth/kutup/login?next=/path` | starts an OIDC sign-in (redirect to the provider) |
 | GET | `/auth/kutup/callback` | the provider's redirect back → session cookie |
-| GET | `/api/me` | current user, default model, version, whether web tools and OIDC are configured |
+| GET | `/api/me` | current user, default model, version, whether web tools are configured, `kutup`: `{label, linked}` when OIDC is configured |
 | POST | `/api/me/password` | `{current, new}`; signs out other sessions |
 | GET | `/api/me/usage` | the caller's usage per window and the limits that apply |
-| POST | `/api/me/kutup-link` | starts linking the caller to their provider account → `{url}` to go to |
+| POST | `/api/me/kutup-link` | starts linking the caller to their provider account → `{url}` to go to; the outcome comes back as `/settings?kutup_link=linked\|in_use\|already_linked\|denied\|failed` |
 | GET | `/api/models` | models from the upstream |
 | GET | `/api/search?q=…&limit=…` | full-text search in the caller's messages |
 | POST | `/api/feedback` | `{kind: bug\|feature\|other, message, details?}` for the admins |
@@ -233,7 +253,8 @@ Everything under `/api` is JSON and needs the session cookie unless noted.
 | POST | `/api/conversations/{id}/compact` | `{focus?}`: summarize the older part now |
 | GET | `/api/conversations/{id}/export` | Markdown download |
 | GET/POST | `/api/admin/users` | admins: list (with usage) / create (`{username, password, is_admin?}`) |
-| PATCH/DELETE | `/api/admin/users/{id}` | admins: `{is_admin?, disabled?, password?, oidc_link?}` / delete with all chats |
+| PATCH/DELETE | `/api/admin/users/{id}` | admins: `{is_admin?, disabled?, password?}` / delete with all chats |
+| PUT/DELETE | `/api/admin/users/{id}/kutup-link` | admins: link the user to the provider account `{subject}` / remove the link |
 | GET/PUT | `/api/admin/limits` | admins: default usage limits |
 | GET/PUT/DELETE | `/api/admin/users/{id}/limits` | admins: a user's own limits |
 | GET | `/api/admin/feedback?status=open\|resolved` | admins: feedback list |

@@ -45,13 +45,17 @@ keep_tokens = 20000                           # recent tokens kept word for word
 summary_max_tokens = 4096                     # upper bound for the summary
 
 # Sign-in through kutup-home-accounts or another OpenID Connect provider that signs ID tokens
-# with ES256. Register the redirect URI <first allowed origin>/auth/kutup/callback there.
+# with ES256. Register there, for this client, the redirect URI
+# <first allowed origin>/auth/kutup/callback and the post-logout redirect URI
+# <first allowed origin>/ (signing out here also signs out at the provider).
 # [oidc]
 # issuer = "https://accounts.example.com"                     # required
 # client_id = "kutup-ai-chat"                                 # required
 # client_secret_file = "/etc/kutup-ai-chat/oidc-client-secret"  # required; file holding the client secret
 # label = "Kutup Home"          # name on the sign-in button
 # password_login = true         # keep the username + passphrase form as well
-# auto_create = true            # create a local user at the first sign-in of an unknown account
-# admin_group = "admins"        # members are admins here, others are not; synced at each sign-in
+# auto_create = true            # create a local user at the first sign-in of an account that is not linked;
+#                               # false: only accounts linked beforehand (Settings, Users page, `link-oidc`)
+# admin_group = "admins"        # members are admins here, others are not, at every sign-in; "" = leave admin rights alone
 # allowed_groups = []           # only members of these groups may sign in; empty = everyone
+# session_hours = 24            # a session that began with this sign-in ends after this, used or not
