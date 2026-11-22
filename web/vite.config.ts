@@ -49,5 +49,12 @@ export default defineConfig({
       '/auth': { target: 'http://127.0.0.1:18090', changeOrigin: false },
     },
   },
-  build: { outDir: 'dist', sourcemap: false, chunkSizeWarningLimit: 1500 },
+  build: {
+    outDir: 'dist',
+    sourcemap: false,
+    chunkSizeWarningLimit: 1500,
+    // Fonts are always files: Vite would inline the small KaTeX ones as data: URLs, which the
+    // Content-Security-Policy (default-src 'self') refuses.
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf|otf)$/.test(file) ? false : undefined),
+  },
 })
