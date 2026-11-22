@@ -1,6 +1,10 @@
 # Files and code runner: design note
 
-Status: **planned, not implemented**. Two phases: files first, then the code runner.
+> **This is a design note for a feature that is not implemented.** Nothing described here exists
+> in the code: kutup-ai-chat has no file upload, no `run_code` tool and no sandbox. The note
+> records how the feature is meant to be built if it is built.
+
+Planned in two phases: files first, then the code runner.
 
 ## Goal
 

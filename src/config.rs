@@ -213,6 +213,49 @@ mod tests {
         assert!(cfg.static_dir.is_none());
     }
 
+    /// config.example.toml documents every key with its default; it must load as it is and
+    /// with the commented-out `[oidc]` block switched on.
+    #[test]
+    fn example_config_parses() {
+        let example = include_str!("../config.example.toml");
+        let cfg = parse(example).unwrap();
+        assert!(cfg.oidc.is_none());
+        assert_eq!(cfg.upstream.context_window, default_context_window());
+        assert_eq!(cfg.upstream.read_timeout_secs, default_read_timeout());
+        assert_eq!(cfg.session_days, default_session_days());
+        let (t, d) = (&cfg.tools, Tools::default());
+        assert_eq!(
+            (t.search_results, t.fetch_timeout_secs, t.fetch_max_bytes, t.fetch_chars, t.max_rounds),
+            (d.search_results, d.fetch_timeout_secs, d.fetch_max_bytes, d.fetch_chars, d.max_rounds)
+        );
+        let (c, d) = (&cfg.compaction, Compaction::default());
+        assert_eq!(
+            (c.auto, c.reserve_percent, c.reserve_tokens, c.keep_tokens, c.summary_max_tokens),
+            (d.auto, d.reserve_percent, d.reserve_tokens, d.keep_tokens, d.summary_max_tokens)
+        );
+
+        let (before, oidc) = example.split_once("# [oidc]").expect("commented [oidc] block");
+        let oidc: String = format!("# [oidc]{oidc}").lines().map(|l| l.strip_prefix("# ").unwrap_or(l)).collect::<Vec<_>>().join("\n");
+        let cfg = parse(&format!("{before}{oidc}")).unwrap();
+        let o = cfg.oidc.expect("[oidc]");
+        assert_eq!(o.issuer, "https://accounts.example.com");
+        assert!(o.password_login && o.auto_create && o.allowed_groups.is_empty());
+        assert_eq!((o.label.as_str(), o.admin_group.as_deref()), ("Kutup Home", Some("admins")));
+
+        // every optional line that is commented out is valid too
+        let all: String = example
+            .lines()
+            .map(|l| match l.strip_prefix("# ") {
+                Some(rest) if rest.split_once(" = ").is_some_and(|(k, _)| !k.contains(' ')) || rest.starts_with('[') => rest,
+                _ => l,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let cfg = parse(&all).unwrap();
+        assert!(cfg.tools.pdf_pages && cfg.tools.searxng_url.is_some() && cfg.oidc.is_some());
+        assert_eq!(cfg.upstream.context_windows.get("provider/model"), Some(&32_768));
+    }
+
     #[test]
     fn rejects_bad_values() {
         assert!(

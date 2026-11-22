@@ -1,28 +1,57 @@
-# kutup-ai-chat configuration (default /etc/kutup-ai-chat/config.toml, or pass the path as first argument).
-# The upstream API key is NOT stored here: set KUTUP_AI_CHAT_UPSTREAM_KEY in the environment
-# (systemd: EnvironmentFile=/etc/kutup-ai-chat/env, mode 600).
+# kutup-ai-chat configuration.
+# Path: first argument, else $KUTUP_AI_CHAT_CONFIG, else /etc/kutup-ai-chat/config.toml.
+# Unknown keys are an error. Values shown are the defaults unless a comment says otherwise.
+#
+# Secrets are NOT stored here; they come from the environment
+# (systemd: EnvironmentFile=/etc/kutup-ai-chat/env, mode 600):
+#   KUTUP_AI_CHAT_UPSTREAM_KEY   API key for [upstream] (optional: without it requests carry no key)
+#   KUTUP_AI_CHAT_CRAWL_KEY      API key for tools.crawl_url (optional)
 
 listen = "0.0.0.0:8090"                       # default 127.0.0.1:8090
 db = "/var/lib/kutup-ai-chat/kutup-ai-chat.db"
-static_dir = "/usr/local/share/kutup-ai-chat/web"  # built frontend (web/dist); omit to serve only /api
+static_dir = "/usr/local/share/kutup-ai-chat/web"  # built frontend (web/dist); default: unset = serve only the API
 
-# Origins allowed to make state-changing requests (exact match, no trailing slash).
+# Required. Origins allowed to make state-changing requests (exact match, no trailing slash).
+# The first one is the public URL of the app (used for the sign-in redirect of [oidc]).
 allowed_origins = ["https://chat.example.com"]
 cookie_secure = true                          # false only for plain-http local development
 session_days = 30
 
 [upstream]
-base_url = "https://llm.example.com/v1"  # any OpenAI-compatible endpoint
-default_model = "provider/model"
+base_url = "https://llm.example.com/v1"       # required: any OpenAI-compatible endpoint
+default_model = "provider/model"              # required
 # system_prompt = "You are a helpful assistant."  # default for chats without their own prompt
 read_timeout_secs = 300                       # a stream that sends nothing for this long fails
+context_window = 131072                       # tokens assumed for models not listed below and not
+                                              # reported by the upstream (`context_length` in /v1/models)
+# context_windows = { "provider/model" = 32768 }  # per model; wins over what the upstream reports
 
-[tools]
-# searxng_url = "https://search.example.com"   # web_search (JSON format enabled)
-web_fetch = true                              # read public pages (and PDFs with crawl_url)
-# crawl_url = "http://crawl.example.com:3002"  # kutup-crawl: pages that need JavaScript, PDFs;
-                                              # its key goes in KUTUP_AI_CHAT_CRAWL_KEY
+[tools]                                       # all off unless configured
+# searxng_url = "https://search.example.com"  # web_search (SearXNG with the JSON format enabled)
+web_fetch = true                              # default false: read public pages (and PDFs with crawl_url)
+# crawl_url = "http://crawl.example.com:3002" # kutup-home-crawl: pages that need JavaScript, PDFs
 # pdf_pages = true                            # PDF pages as images (needs crawl_url and a vision model)
-search_results = 8
-fetch_chars = 15000
-max_rounds = 6
+search_results = 8                            # search results passed to the model
+fetch_timeout_secs = 20                       # per page
+fetch_max_bytes = 3000000                     # download limit per page
+fetch_chars = 15000                           # characters of page text passed to the model per fetch
+max_rounds = 6                                # tool rounds per reply before the model must answer (1-20)
+
+[compaction]                                  # summarizing the older part of long chats
+auto = true                                   # compact before a message would overflow the context window
+reserve_percent = 15                          # tokens kept free: max(this share of the window, reserve_tokens); 0-50
+reserve_tokens = 16384
+keep_tokens = 20000                           # recent tokens kept word for word (at most a quarter of the threshold)
+summary_max_tokens = 4096                     # upper bound for the summary
+
+# Sign-in through kutup-home-accounts or another OpenID Connect provider that signs ID tokens
+# with ES256. Register the redirect URI <first allowed origin>/auth/kutup/callback there.
+# [oidc]
+# issuer = "https://accounts.example.com"                     # required
+# client_id = "kutup-ai-chat"                                 # required
+# client_secret_file = "/etc/kutup-ai-chat/oidc-client-secret"  # required; file holding the client secret
+# label = "Kutup Home"          # name on the sign-in button
+# password_login = true         # keep the username + passphrase form as well
+# auto_create = true            # create a local user at the first sign-in of an unknown account
+# admin_group = "admins"        # members are admins here, others are not; synced at each sign-in
+# allowed_groups = []           # only members of these groups may sign in; empty = everyone

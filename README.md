@@ -1,89 +1,262 @@
-# kutup-ai-chat
+# kutup-home-ai-chat
 
-Part of **Kutup Home**: self-hosted apps for the home that do not need Kutup's end-to-end encryption — one static binary + web UI each, one sign-in through kutup-home-accounts.
+A small self-hosted chat UI for any OpenAI-compatible endpoint (vLLM, llama.cpp, LiteLLM, …): a
+static web frontend and one Rust binary that keeps users and chat history in SQLite. It is part of
+**Kutup Home**, a set of self-hosted apps by the author of [Kutup](https://github.com/kutupbt/kutup);
+each app can be used alone. This one optionally works with
+[kutup-home-ai-gateway](https://github.com/kutupbt/kutup-home-ai-gateway) (or any other
+OpenAI-compatible endpoint) as the model server,
+[kutup-home-crawl](https://github.com/kutupbt/kutup-home-crawl) to read web pages and PDFs,
+[SearXNG](https://github.com/searxng/searxng) for web search and
+[kutup-home-accounts](https://github.com/kutupbt/kutup-home-accounts) (or another OpenID Connect
+provider) for sign-in.
 
-A small self-hosted chat UI for any OpenAI-compatible endpoint (vLLM, llama.cpp, LiteLLM, …).
+The repository is `kutup-home-ai-chat`; the binary, the systemd unit, the default paths and the
+environment variables are named `kutup-ai-chat` / `KUTUP_AI_CHAT_*`.
 
-- **Static frontend** (`web/`): React 18 + strict TypeScript + Vite. No runtime requests to
-  third parties, Light/Dark/System theme, works on phones.
+**Status:** version 0.1.0, early. It is used by its author at home; there are no releases or
+prebuilt binaries yet, and the configuration and API may still change.
+
+## Features
+
+- **Static frontend** (`web/`): React 18 + strict TypeScript + Vite. No requests to third parties
+  at run time (fonts and scripts are bundled), Light/Dark/System theme, English and Turkish,
+  works on phones.
 - **API backend** (`src/`): Rust, axum + tokio + sqlx (SQLite). JSON API under `/api`, replies
   streamed as server-sent events. Can also serve the built frontend (`static_dir`).
 - **Users:** username + passphrase (argon2id), HttpOnly session cookies, admin user management.
   Every chat belongs to one user; admins see per-user chat counts and token usage.
+- **Sign-in with an OpenID Connect provider** (optional, `[oidc]`): next to or instead of
+  passphrases; admin rights and access can follow the provider's groups.
 - **Chats:** streaming with the model's "thinking", stop, edit & resend, retry, per-chat model and
-  system prompt, Markdown with code highlighting, Markdown export. The reply is still saved if the
-  browser disconnects.
-- **Web tools** (per message): `web_search` (SearXNG), `web_fetch` (public pages; through
-  [kutup-crawl](https://github.com/kutupbt/kutup-crawl) also pages that need JavaScript and PDFs)
-  and `pdf_pages`, which shows PDF pages to a vision model as images.
-- Uses ~10–20 MB RAM.
+  system prompt, Markdown with code highlighting, math (KaTeX) and Mermaid diagrams, Markdown
+  export, full-text search in your own messages. The reply is still saved if the browser
+  disconnects.
+- **Long chats:** the older part of a chat is summarized before it would overflow the model's
+  context window (`[compaction]`), automatically or on request.
+- **Web tools** (per message, optional): `web_search` (SearXNG), `web_fetch` (public pages;
+  through kutup-home-crawl also pages that need JavaScript and PDFs) and `pdf_pages`, which shows
+  PDF pages to a vision model as images. `web_fetch` refuses addresses that are not public.
+- **Usage limits:** tokens and messages per hour / day / week / 30 days and a cap on reply
+  length, as a default for everyone and per user; admins are not limited.
+- **Feedback:** users can send a bug report or request to this server's admins (it is stored
+  here and sent nowhere else).
+
+Not implemented: file uploads and running code. [docs/files-and-code-runner.md](docs/files-and-code-runner.md)
+is a design note for that, not a description of something that exists.
 
 ## Layout
 
 ```
-src/         Rust API (main, api, admin, auth, db, llm, config)
-migrations/  SQLite schema (embedded, applied at start)
+src/         Rust backend (main, config, api, admin, auth, oidc_client, db, llm, tools, prompt,
+             compaction, limits, search, feedback, error)
+migrations/  SQLite schema (embedded in the binary, applied at start)
 web/         static frontend (pnpm)
 deploy/      systemd unit
+docs/        design notes
 ```
 
-## Development
+## Requirements
 
-```sh
-cp config.example.toml config.toml   # listen 127.0.0.1:18090, db ./kutup-ai-chat.db,
-                                     # allowed_origins ["http://localhost:5173"], cookie_secure = false
-cargo run -- create-admin alice config.toml
-KUTUP_AI_CHAT_UPSTREAM_KEY=... cargo run -- config.toml
-
-cd web && pnpm install && pnpm dev   # http://localhost:5173, /api proxied to :18090
-```
-
-Checks: `cargo test`, `cargo clippy --all-targets`, `pnpm -C web typecheck`.
+- Rust 1.88 or newer (`rust-version` in `Cargo.toml`); a C compiler for the bundled SQLite.
+  For the static binary: the `x86_64-unknown-linux-musl` target and a musl C toolchain
+  (`rustup target add x86_64-unknown-linux-musl`; on Alpine `apk add musl-dev` is enough).
+- Node.js 22.12 or newer and pnpm (the lock file is `web/pnpm-lock.yaml`, format 9; `corepack enable`
+  provides pnpm).
+- To run it: Linux and an OpenAI-compatible endpoint. Everything else is optional.
 
 ## Build
 
 ```sh
-pnpm -C web install --frozen-lockfile && pnpm -C web build          # web/dist
-cargo build --release --target x86_64-unknown-linux-musl            # static binary
+pnpm -C web install --frozen-lockfile && pnpm -C web build   # -> web/dist/
+cargo build --release --locked                               # -> target/release/kutup-ai-chat
+# or a static binary:
+cargo build --release --locked --target x86_64-unknown-linux-musl
+                                    # -> target/x86_64-unknown-linux-musl/release/kutup-ai-chat
 ```
 
-## Deploy (Debian / systemd)
+## Install (Debian / systemd)
 
 ```sh
-install -m 755 kutup-ai-chat /usr/local/bin/kutup-ai-chat
+install -m 755 target/x86_64-unknown-linux-musl/release/kutup-ai-chat /usr/local/bin/kutup-ai-chat
 install -d /usr/local/share/kutup-ai-chat && cp -r web/dist /usr/local/share/kutup-ai-chat/web
-install -d /etc/kutup-ai-chat && install -m 644 config.toml /etc/kutup-ai-chat/config.toml
+install -d /etc/kutup-ai-chat
+install -m 644 config.example.toml /etc/kutup-ai-chat/config.toml   # then edit it
 install -m 600 /dev/null /etc/kutup-ai-chat/env      # then add: KUTUP_AI_CHAT_UPSTREAM_KEY=...
 install -m 644 deploy/kutup-ai-chat.service /etc/systemd/system/
 systemctl daemon-reload && systemctl enable --now kutup-ai-chat
 kutup-ai-chat create-admin alice /etc/kutup-ai-chat/config.toml   # first admin (prompts for the passphrase)
 ```
 
-With `DynamicUser`, run admin commands against the live database as root
-(`/var/lib/private/kutup-ai-chat/kutup-ai-chat.db` is what `/var/lib/kutup-ai-chat` points to).
+The service listens on plain HTTP; put a reverse proxy with TLS in front of it and list its
+public origin in `allowed_origins`.
 
-`kutup-ai-chat reset-password USER [CONFIG]` sets a new passphrase, re-enables the user and signs them
-out everywhere — the way back in if the only admin forgets their passphrase.
+The unit uses `DynamicUser`: run the commands below as root (`/var/lib/kutup-ai-chat` then points
+to `/var/lib/private/kutup-ai-chat`).
+
+### Commands
+
+```
+kutup-ai-chat [CONFIG]                          run the server
+kutup-ai-chat create-admin USERNAME [CONFIG]    create an admin (prompts for the passphrase)
+kutup-ai-chat reset-password USERNAME [CONFIG]  set a new passphrase, re-enable the user, sign them out everywhere
+kutup-ai-chat allow-link USERNAME [CONFIG]      let the sign-in provider's account with that username
+                                                link to this local user at its next sign-in
+kutup-ai-chat --help
+```
+
+`CONFIG` defaults to `$KUTUP_AI_CHAT_CONFIG`, then `/etc/kutup-ai-chat/config.toml`. There is no
+first-run setup in the browser: the first admin is created with `create-admin`; further users
+are added by an admin on the Users page (or created at their first OIDC sign-in).
+`reset-password` is the way back in if the only admin forgets their passphrase.
+
+## Configuration
+
+One TOML file; [config.example.toml](config.example.toml) lists every key. Unknown keys are an
+error. Secrets come from the environment, not from the file:
+
+| Variable | |
+|---|---|
+| `KUTUP_AI_CHAT_CONFIG` | path of the config file when it is not given as an argument |
+| `KUTUP_AI_CHAT_UPSTREAM_KEY` | API key sent to `upstream.base_url` (without it requests carry no key) |
+| `KUTUP_AI_CHAT_CRAWL_KEY` | API key sent to `tools.crawl_url` (optional) |
+| `RUST_LOG` | log filter, default `kutup_ai_chat=info,tower_http=warn` |
+
+| Key | Default | |
+|---|---|---|
+| `listen` | `127.0.0.1:8090` | address and port (plain HTTP) |
+| `db` | `/var/lib/kutup-ai-chat/kutup-ai-chat.db` | SQLite database, created if missing |
+| `static_dir` | unset | built frontend (`web/dist`); unset = only the API is served |
+| `allowed_origins` | required | origins allowed to make state-changing requests, e.g. `["https://chat.example.com"]`: exact match, no trailing slash, at least one. The first is the app's public URL for `[oidc]` |
+| `cookie_secure` | `true` | `Secure` cookies; `false` only for plain-HTTP development |
+| `session_days` | `30` | a session ends after this many days without use |
+| `upstream.base_url` | required | OpenAI-compatible base URL ending in `/v1` |
+| `upstream.default_model` | required | model of new chats |
+| `upstream.system_prompt` | unset | system prompt of chats without their own |
+| `upstream.read_timeout_secs` | `300` | a stream that sends nothing for this long fails |
+| `upstream.context_window` | `131072` | context window (tokens, at least 4096) of models that are not in `context_windows` and whose size the upstream does not report (`context_length` in `/v1/models`) |
+| `upstream.context_windows` | `{}` | per-model context windows, e.g. `{ "provider/model" = 32768 }` |
+| `tools.searxng_url` | unset | SearXNG base URL (JSON format enabled); enables `web_search` |
+| `tools.web_fetch` | `false` | enables `web_fetch` |
+| `tools.crawl_url` | unset | kutup-home-crawl base URL; `web_fetch` then reads through it |
+| `tools.pdf_pages` | `false` | enables `pdf_pages`; needs `crawl_url` |
+| `tools.search_results` | `8` | search results passed to the model |
+| `tools.fetch_timeout_secs` | `20` | timeout per fetched page |
+| `tools.fetch_max_bytes` | `3000000` | download limit per fetched page |
+| `tools.fetch_chars` | `15000` | characters of page text passed to the model per fetch |
+| `tools.max_rounds` | `6` | tool rounds per reply before the model must answer (1-20) |
+| `compaction.auto` | `true` | summarize older messages before a message would overflow the context window |
+| `compaction.reserve_percent` | `15` | tokens kept free below the window: the larger of this share (0-50) and `reserve_tokens` |
+| `compaction.reserve_tokens` | `16384` | |
+| `compaction.keep_tokens` | `20000` | recent tokens kept word for word |
+| `compaction.summary_max_tokens` | `4096` | upper bound for the summary |
+| `oidc.issuer` | required in `[oidc]` | issuer URL of the provider, e.g. `https://accounts.example.com` |
+| `oidc.client_id` | required in `[oidc]` | |
+| `oidc.client_secret_file` | required in `[oidc]` | file that holds the client secret |
+| `oidc.label` | `Kutup Home` | name on the sign-in button |
+| `oidc.password_login` | `true` | keep the username + passphrase form as well |
+| `oidc.auto_create` | `true` | create a local user at the first sign-in of an unknown account |
+| `oidc.admin_group` | `admins` | members of this group are admins here, others are not (synced at each sign-in) |
+| `oidc.allowed_groups` | `[]` | only members of these groups may sign in; empty = everyone |
+
+### Sign-in with an OpenID Connect provider
+
+Without `[oidc]` there is only the username + passphrase form. With it, the sign-in page gets a
+"Sign in with …" button. The provider must sign ID tokens with ES256 and have
+`<first allowed origin>/auth/kutup/callback` registered as redirect URI; the app asks for the
+scopes `openid profile email groups` and uses the authorization code flow with PKCE.
+
+A local user is tied to a provider account by the account's stable subject (`sub`), never by its
+username:
+
+- An account nobody has seen yet gets a new local user named after its `preferred_username`
+  (with `auto_create`).
+- If a local user with that name already exists, the sign-in is refused. To connect the two, the
+  user signs in with their passphrase and chooses "Link … account" in Settings, or an admin allows
+  the link on the Users page (or with `kutup-ai-chat allow-link USERNAME`); the account with
+  that username is then linked at its next sign-in. Admins can also remove a link.
+
+With `admin_group` (set by default), admin rights follow the provider at every provider sign-in:
+a linked local admin who is not in that group stops being an admin here.
+
+## Development
+
+```sh
+cp config.example.toml config.toml   # then edit: listen = "127.0.0.1:18090", db = "./kutup-ai-chat.db",
+                                     # allowed_origins = ["http://localhost:5173"], cookie_secure = false,
+                                     # remove static_dir, set [upstream]
+cargo run -- create-admin alice config.toml
+KUTUP_AI_CHAT_UPSTREAM_KEY=... cargo run -- config.toml
+
+cd web && pnpm install && pnpm dev   # http://localhost:5173, /api and /auth proxied to :18090
+```
+
+Checks: `cargo test`, `cargo clippy --all-targets`, `pnpm -C web typecheck`.
+
+## Operation
+
+- **Health:** `GET /healthz` answers `200 ok` without authentication as soon as the server
+  accepts requests. It does not check the database or the upstream.
+- **Logs** go to standard output (journald under systemd).
+- **Backup:** everything is in the SQLite database (`db`), which runs in WAL mode. Copy it with
+  `sqlite3 /var/lib/kutup-ai-chat/kutup-ai-chat.db ".backup '/path/to/backup.db'"` while the
+  service runs, or stop the service and copy the `.db` file together with its `-wal` and `-shm`
+  files. Keep the config file, the `env` file and the OIDC client secret as well.
+- **Upgrade:** back up the database, replace the binary and `web/dist`, restart. Schema
+  migrations are embedded and applied at start. There are no downgrade migrations: an older
+  binary does not start on a database a newer one has migrated, so going back means restoring
+  the backup.
 
 ## API
 
+Everything under `/api` is JSON and needs the session cookie unless noted.
+
 | Method | Path | |
 |---|---|---|
-| POST | `/api/login`, `/api/logout` | `{username, password}` → session cookie |
-| GET | `/api/me` | current user, default model |
+| GET | `/healthz` | `ok`; no authentication |
+| GET | `/api/auth-options` | `{password, kutup}`: which sign-in methods the sign-in page offers; no authentication |
+| POST | `/api/login` | `{username, password}` → session cookie |
+| POST | `/api/logout` | ends the session |
+| GET | `/auth/kutup/login?next=/path` | starts an OIDC sign-in (redirect to the provider) |
+| GET | `/auth/kutup/callback` | the provider's redirect back → session cookie |
+| GET | `/api/me` | current user, default model, version, whether web tools and OIDC are configured |
 | POST | `/api/me/password` | `{current, new}`; signs out other sessions |
+| GET | `/api/me/usage` | the caller's usage per window and the limits that apply |
+| POST | `/api/me/kutup-link` | starts linking the caller to their provider account → `{url}` to go to |
 | GET | `/api/models` | models from the upstream |
-| GET/POST | `/api/conversations` | list / create |
-| GET/PATCH/DELETE | `/api/conversations/{id}` | messages, rename / model / system prompt, delete |
-| POST | `/api/conversations/{id}/messages` | `{content, replace_from?}` → SSE: `user`, `reasoning`, `delta`, `done`, `error` |
+| GET | `/api/search?q=…&limit=…` | full-text search in the caller's messages |
+| POST | `/api/feedback` | `{kind: bug\|feature\|other, message, details?}` for the admins |
+| GET/POST | `/api/conversations` | list / create (`{title?, model?, system_prompt?}`) |
+| GET/PATCH/DELETE | `/api/conversations/{id}` | messages; rename / model / system prompt; delete |
+| POST | `/api/conversations/{id}/messages` | `{content, replace_from?, tools?}` → SSE: `user`, `title`, `queued`, `reasoning`, `delta`, `tool_start`, `tool_end`, `compaction_start`, `compaction`, `compaction_failed`, `done`, `error` |
 | POST | `/api/conversations/{id}/stop` | stop the running reply |
+| POST | `/api/conversations/{id}/compact` | `{focus?}`: summarize the older part now |
 | GET | `/api/conversations/{id}/export` | Markdown download |
-| GET/POST | `/api/admin/users` | admins: list (with usage) / create |
-| PATCH/DELETE | `/api/admin/users/{id}` | admins: `{is_admin?, disabled?, password?}` / delete with all chats |
+| GET/POST | `/api/admin/users` | admins: list (with usage) / create (`{username, password, is_admin?}`) |
+| PATCH/DELETE | `/api/admin/users/{id}` | admins: `{is_admin?, disabled?, password?, oidc_link?}` / delete with all chats |
+| GET/PUT | `/api/admin/limits` | admins: default usage limits |
+| GET/PUT/DELETE | `/api/admin/users/{id}/limits` | admins: a user's own limits |
+| GET | `/api/admin/feedback?status=open\|resolved` | admins: feedback list |
+| POST | `/api/admin/feedback/{id}/resolve` | admins: `{resolution: done\|dismissed}` |
+| DELETE | `/api/admin/feedback/{id}` | admins: delete feedback |
 
 State-changing requests must carry an allowed `Origin` header (CSRF protection on top of
-`SameSite=Strict` cookies). Admins cannot demote, disable or delete themselves, and the last active
-admin cannot be removed.
+`SameSite=Strict` session cookies). Admins cannot demote, disable or delete themselves, and the
+last active admin cannot be removed. Ten failed sign-ins for one username within 15 minutes
+block further attempts for that username until the window has passed.
+
+## Security
+
+See [SECURITY.md](SECURITY.md) for how to report a vulnerability.
+
+## Third-party software
+
+The binary and the built frontend contain third-party software under their own licences
+(mostly MIT, Apache-2.0, BSD, ISC; the fonts IBM Plex and KaTeX under the SIL Open Font License
+1.1). [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) (a link to the file in `web/public/`) lists
+the packages with their licence texts; the frontend build copies it to `web/dist/`, so an app
+that serves `static_dir` also serves it at `/THIRD-PARTY-LICENSES.txt`. It is generated; after changing dependencies regenerate it with
+`scripts/third-party-licenses.sh` (needs `cargo-about`, Node.js and pnpm).
 
 ## License
 
