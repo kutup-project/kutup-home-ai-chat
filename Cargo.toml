@@ -8,9 +8,7 @@ license = "AGPL-3.0-only"
 publish = false
 
 [dependencies]
-url = "2.5.9"
-base64 = "0.22"
-p256 = { version = "0.13", features = ["ecdsa"] }
+kutup-home-oidc-client = { git = "https://github.com/kutupbt/kutup-home-oidc-client", rev = "addd341820d0919a3115303f890f250ad643f555" }
 anyhow = "1"
 argon2 = "0.5"
 rand_core = { version = "0.6", features = ["getrandom"] }
@@ -31,6 +29,10 @@ toml = "0.8"
 tower-http = { version = "0.6", features = ["trace", "set-header", "fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+kutup-home-oidc-client = { git = "https://github.com/kutupbt/kutup-home-oidc-client", rev = "addd341820d0919a3115303f890f250ad643f555", features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 lto = "thin"

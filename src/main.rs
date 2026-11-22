@@ -7,8 +7,8 @@
 //!   kutup-ai-chat [CONFIG]                          run the server (default /etc/kutup-ai-chat/config.toml)
 //!   kutup-ai-chat create-admin USERNAME [CONFIG]    create an admin (prompts for the passphrase)
 //!   kutup-ai-chat reset-password USERNAME [CONFIG]  set a new passphrase, log out everywhere, re-enable
-//!   kutup-ai-chat allow-link USERNAME [CONFIG]      let the sign-in provider's account with that username
-//!                                                   link to this local user at its next sign-in
+//!   kutup-ai-chat link-oidc USERNAME SUBJECT [CONFIG]  link a user to a Kutup account (its `sub`)
+//!   kutup-ai-chat unlink-oidc USERNAME [CONFIG]     remove that link and end the user's Kutup sessions
 
 mod admin;
 mod api;
@@ -16,9 +16,10 @@ mod auth;
 mod compaction;
 mod config;
 mod db;
-mod oidc_client;
 mod error;
 mod feedback;
+#[cfg(test)]
+mod kutup_tests;
 mod limits;
 mod llm;
 mod prompt;
@@ -66,7 +67,8 @@ pub fn slug(s: &str, fallback: &str) -> String {
 const USAGE: &str = "usage: kutup-ai-chat [CONFIG]
        kutup-ai-chat create-admin USERNAME [CONFIG]
        kutup-ai-chat reset-password USERNAME [CONFIG]
-       kutup-ai-chat allow-link USERNAME [CONFIG]";
+       kutup-ai-chat link-oidc USERNAME SUBJECT [CONFIG]
+       kutup-ai-chat unlink-oidc USERNAME [CONFIG]";
 
 fn config_path(arg: Option<String>) -> PathBuf {
     arg.map(PathBuf::from)
@@ -99,11 +101,17 @@ fn main() -> anyhow::Result<()> {
                 path,
             ))
         }
-        Some("allow-link") => {
+        Some("link-oidc") => {
+            let (Some(username), Some(subject)) = (args.get(1).cloned(), args.get(2).cloned()) else {
+                bail!("{USAGE}");
+            };
+            rt()?.block_on(oidc_link_command(username, Some(subject), config_path(args.get(3).cloned())))
+        }
+        Some("unlink-oidc") => {
             let Some(username) = args.get(1).cloned() else {
                 bail!("{USAGE}");
             };
-            rt()?.block_on(allow_link(username, config_path(args.get(2).cloned())))
+            rt()?.block_on(oidc_link_command(username, None, config_path(args.get(2).cloned())))
         }
         _ => rt()?.block_on(serve(config_path(args.first().cloned()))),
     }
@@ -151,18 +159,30 @@ async fn user_command(
     Ok(())
 }
 
-/// The admin's way to link a local user when nobody can sign in to do it in the UI (for example
-/// the only admin, with `password_login = false`).
-async fn allow_link(username: String, path: PathBuf) -> anyhow::Result<()> {
+/// `link-oidc` / `unlink-oidc`: whoever may run this as the service user links a local user to
+/// a Kutup account by its subject, or removes the link. It works when nobody can sign in to do
+/// it in the UI (for example the only admin, with `password_login = false`).
+async fn oidc_link_command(username: String, subject: Option<String>, path: PathBuf) -> anyhow::Result<()> {
     let cfg = config::load(&path)?;
     let pool = db::open(&cfg.db).await?;
     let user = db::user_auth(&pool, &username)
         .await?
         .with_context(|| format!("no user {username:?}"))?;
-    if !db::allow_oidc_link(&pool, user.id, true, now()).await? {
-        bail!("user {username:?} is already linked");
+    match subject.as_deref().map(str::trim) {
+        Some("") => bail!("the subject is empty"),
+        Some(subject) => {
+            if let Err(why) = db::link_oidc(&pool, user.id, subject, now()).await? {
+                bail!("{}", why.message());
+            }
+            println!("user {username:?} linked to Kutup account {subject:?}");
+        }
+        None => {
+            if !db::unlink_oidc(&pool, user.id, now()).await? {
+                bail!("user {username:?} is not linked");
+            }
+            println!("user {username:?} is no longer linked to a Kutup account; its Kutup sessions are ended");
+        }
     }
-    println!("the sign-in provider's account named {username:?} is linked to this user at its next sign-in");
     pool.close().await;
     Ok(())
 }
@@ -216,7 +236,7 @@ async fn serve(path: PathBuf) -> anyhow::Result<()> {
     }
     let mut state = api::AppState::new(cfg.clone(), pool.clone(), upstream, tools);
     if let Some(o) = &cfg.oidc {
-        state.oidc = Some(Arc::new(oidc_client::Oidc::new(o.clone(), &cfg.allowed_origins[0]).context("[oidc]")?));
+        state.oidc = Some(Arc::new(kutup_home_oidc_client::Oidc::new(o.clone(), &cfg.allowed_origins[0]).context("[oidc]")?));
     }
 
     // context lengths the upstream reports (kutup-ai-gateway, vLLM), refreshed every 10 minutes

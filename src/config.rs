@@ -30,7 +30,7 @@ pub struct Config {
     #[serde(default)]
     pub compaction: Compaction,
     /// "Sign in with Kutup" (kutup-home-accounts).
-    pub oidc: Option<crate::oidc_client::OidcConfig>,
+    pub oidc: Option<kutup_home_oidc_client::OidcConfig>,
 }
 
 /// Summarizing the older part of long chats (`[compaction]`).
@@ -240,7 +240,7 @@ mod tests {
         let o = cfg.oidc.expect("[oidc]");
         assert_eq!(o.issuer, "https://accounts.example.com");
         assert!(o.password_login && o.auto_create && o.allowed_groups.is_empty());
-        assert_eq!((o.label.as_str(), o.admin_group.as_deref()), ("Kutup Home", Some("admins")));
+        assert_eq!((o.label.as_str(), o.admin_group.as_str(), o.session_hours), ("Kutup Home", "admins", 24));
 
         // every optional line that is commented out is valid too
         let all: String = example

@@ -196,6 +196,13 @@ impl LoginLimiter {
     }
 }
 
+/// When a session that is used at `now` expires: `session_secs` later, but not after its
+/// fixed end (sessions that began with Kutup sign-in have one).
+pub fn sliding_expiry(now: i64, session_secs: i64, absolute: Option<i64>) -> i64 {
+    let sliding = now + session_secs;
+    absolute.map_or(sliding, |a| a.min(sliding))
+}
+
 /// Extractor: a logged-in, enabled user. Also enforces the Origin check.
 pub struct CurrentUser {
     pub user: SessionUser,
@@ -213,9 +220,10 @@ impl FromRequestParts<AppState> for CurrentUser {
         let user = db::session_user(&st.pool, &token_hash, now)
             .await?
             .ok_or(ApiError::Unauthorized)?;
-        // sliding expiry, written at most once per hour
+        // sliding expiry, written at most once per hour; never past the session's fixed end
         if now - user.last_seen > 3600 {
-            db::touch_session(&st.pool, &token_hash, now, now + st.session_secs()).await?;
+            let until = sliding_expiry(now, st.session_secs(), user.absolute_expires_at);
+            db::touch_session(&st.pool, &token_hash, now, until).await?;
         }
         Ok(CurrentUser { user, token_hash })
     }
@@ -336,5 +344,12 @@ mod tests {
         }
         assert!(l.blocked("also not one?", 5000));
         assert!(l.failures.len() <= 2, "old entries are dropped");
+    }
+
+    #[test]
+    fn fixed_end_caps_the_sliding_expiry() {
+        assert_eq!(sliding_expiry(100, 1000, None), 1100);
+        assert_eq!(sliding_expiry(100, 1000, Some(5000)), 1100);
+        assert_eq!(sliding_expiry(100, 1000, Some(500)), 500);
     }
 }

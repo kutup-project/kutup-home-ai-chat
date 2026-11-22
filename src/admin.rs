@@ -6,7 +6,7 @@
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get, patch, post};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -17,11 +17,13 @@ use crate::db::{self, User};
 use crate::error::{ApiError, ApiResult};
 use crate::limits::{self, Limits};
 use crate::now;
+use kutup_home_oidc_client::LinkRefusal;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/users", get(list_users).post(create_user))
         .route("/users/{id}", patch(update_user).delete(delete_user))
+        .route("/users/{id}/kutup-link", put(link_user).delete(unlink_user))
         .route("/limits", get(get_default_limits).put(put_default_limits))
         .route(
             "/users/{id}/limits",
@@ -73,9 +75,6 @@ struct UpdateBody {
     disabled: Option<bool>,
     /// New passphrase set by the admin (the user should change it after logging in).
     password: Option<String>,
-    /// `true`: let the sign-in provider's account with this username link to this user at its
-    /// next sign-in. `false`: take that back and remove an existing link.
-    oidc_link: Option<bool>,
 }
 
 async fn update_user(
@@ -114,16 +113,6 @@ async fn update_user(
     if b.is_admin.is_some() || b.disabled.is_some() {
         db::set_flags(&st.pool, id, b.is_admin, b.disabled, now).await?;
     }
-    match b.oidc_link {
-        Some(true) if target.oidc_linked => return Err(ApiError::Conflict("this user is already linked")),
-        Some(true) => {
-            db::allow_oidc_link(&st.pool, id, true, now).await?;
-        }
-        Some(false) => {
-            db::unlink_oidc(&st.pool, id, now).await?;
-        }
-        None => {}
-    }
     if b.disabled == Some(true) {
         db::delete_user_sessions(&st.pool, id, None).await?;
         cancel_running(&st, id).await?;
@@ -152,6 +141,50 @@ async fn delete_user(
     cancel_running(&st, id).await?;
     // sessions, chats and messages go with the user (ON DELETE CASCADE)
     db::delete_user(&st.pool, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct LinkBody {
+    /// The account's stable subject (`sub`) at the provider.
+    subject: String,
+}
+
+/// Links a local user to a Kutup account by its subject.
+async fn link_user(
+    AdminUser(me): AdminUser,
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+    Json(b): Json<LinkBody>,
+) -> ApiResult<StatusCode> {
+    if st.oidc.is_none() {
+        return Err(ApiError::NotFound);
+    }
+    let subject = b.subject.trim();
+    if subject.is_empty() || subject.chars().count() > 255 || subject.chars().any(char::is_control) {
+        return Err(ApiError::BadRequest("subject: 1-255 characters".into()));
+    }
+    match db::link_oidc(&st.pool, id, subject, now()).await? {
+        Ok(()) => {
+            tracing::info!(user_id = id, sub = %subject, admin = %me.user.username, "user linked to a Kutup account by an admin");
+            Ok(StatusCode::NO_CONTENT)
+        }
+        Err(LinkRefusal::NoSuchUser) => Err(ApiError::NotFound),
+        Err(why) => Err(ApiError::Conflict(why.message())),
+    }
+}
+
+/// Removes a user's link: their Kutup sessions end and their next Kutup sign-in is refused
+/// until they are linked again.
+async fn unlink_user(
+    AdminUser(me): AdminUser,
+    State(st): State<AppState>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    if st.oidc.is_none() || !db::unlink_oidc(&st.pool, id, now()).await? {
+        return Err(ApiError::NotFound);
+    }
+    tracing::info!(user_id = id, admin = %me.user.username, "Kutup account link removed by an admin");
     Ok(StatusCode::NO_CONTENT)
 }
 
