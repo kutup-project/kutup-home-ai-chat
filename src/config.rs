@@ -29,7 +29,7 @@ pub struct Config {
     pub tools: Tools,
     #[serde(default)]
     pub compaction: Compaction,
-    /// "Sign in with Kutup" (kutup-home-accounts).
+    /// "Sign in with Kutup" (kutup-home-account).
     pub oidc: Option<kutup_home_oidc_client::OidcConfig>,
 }
 
@@ -238,7 +238,7 @@ mod tests {
         let oidc: String = format!("# [oidc]{oidc}").lines().map(|l| l.strip_prefix("# ").unwrap_or(l)).collect::<Vec<_>>().join("\n");
         let cfg = parse(&format!("{before}{oidc}")).unwrap();
         let o = cfg.oidc.expect("[oidc]");
-        assert_eq!(o.issuer, "https://accounts.example.com");
+        assert_eq!(o.issuer, "https://account.example.com");
         assert!(o.password_login && o.auto_create && o.allowed_groups.is_empty());
         assert_eq!((o.label.as_str(), o.admin_group.as_str(), o.session_hours), ("Kutup Home", "admins", 24));
 

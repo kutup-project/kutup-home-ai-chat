@@ -725,7 +725,7 @@ mod tests {
 
     fn oidc_cfg(admin_group: &str, auto_create: bool) -> OidcConfig {
         OidcConfig {
-            issuer: "https://accounts.example.com".into(),
+            issuer: "https://account.example.com".into(),
             client_id: "chat".into(),
             client_secret_file: "/nonexistent".into(),
             label: "Kutup".into(),

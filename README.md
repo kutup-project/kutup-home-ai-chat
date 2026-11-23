@@ -8,7 +8,7 @@ each app can be used alone. This one optionally works with
 OpenAI-compatible endpoint) as the model server,
 [kutup-home-crawl](https://github.com/kutupbt/kutup-home-crawl) to read web pages and PDFs,
 [SearXNG](https://github.com/searxng/searxng) for web search and
-[kutup-home-accounts](https://github.com/kutupbt/kutup-home-accounts) (or another OpenID Connect
+[kutup-home-account](https://github.com/kutupbt/kutup-home-account) (or another OpenID Connect
 provider) for sign-in.
 
 The repository is `kutup-home-ai-chat`; the binary, the systemd unit, the default paths and the
@@ -29,8 +29,8 @@ prebuilt binaries yet, and the configuration and API may still change.
 - **Sign-in with an OpenID Connect provider** (optional, `[oidc]`): next to or instead of
   passphrases; admin rights and access can follow the provider's groups, and signing out also
   ends the provider's session.
-- **App switcher** (with `[oidc]` and kutup-home-accounts): a menu next to the account menu
-  with every app the signed-in person may open. The server asks kutup-home-accounts with this
+- **App switcher** (with `[oidc]` and kutup-home-account): a menu next to the account menu
+  with every app the signed-in person may open. The server asks kutup-home-account with this
   app's client secret, for users linked to an account that has signed in to this app at least
   once, however the current session began. A change there shows within a minute, on the next
   page load. When accounts cannot answer, the last list stays for up to 15 minutes, then the
@@ -159,7 +159,7 @@ error. Secrets come from the environment, not from the file:
 | `compaction.reserve_tokens` | `16384` | |
 | `compaction.keep_tokens` | `20000` | recent tokens kept word for word |
 | `compaction.summary_max_tokens` | `4096` | upper bound for the summary |
-| `oidc.issuer` | required in `[oidc]` | issuer URL of the provider, e.g. `https://accounts.example.com` |
+| `oidc.issuer` | required in `[oidc]` | issuer URL of the provider, e.g. `https://account.example.com` |
 | `oidc.client_id` | required in `[oidc]` | |
 | `oidc.client_secret_file` | required in `[oidc]` | file that holds the client secret |
 | `oidc.label` | `Kutup Home` | name on the sign-in button |
