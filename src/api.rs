@@ -198,12 +198,12 @@ const LINK_DONE: &str = "/settings";
 async fn kutup_link(u: CurrentUser, State(st): State<AppState>) -> ApiResult<Response> {
     let Some(o) = &st.oidc else { return Err(ApiError::NotFound) };
     if u.user.kutup_linked {
-        return Err(ApiError::Conflict(LinkRefusal::AlreadyLinked.message()));
+        return Err(ApiError::link_refused(LinkRefusal::AlreadyLinked));
     }
     let link = Link { user_id: u.user.id, session: u.token_hash };
     let (url, cookie) = kutup_start(&st, o, LINK_DONE, Some(link)).await.map_err(|e| {
         tracing::warn!("Kutup sign-in unavailable: {e}");
-        ApiError::Upstream("the Kutup sign-in service is not reachable".into())
+        ApiError::upstream("kutup_unreachable", "the Kutup sign-in service is not reachable")
     })?;
     Ok(([(header::SET_COOKIE, cookie)], Json(json!({ "url": url }))).into_response())
 }
@@ -283,7 +283,7 @@ async fn login(
 ) -> ApiResult<Response> {
     auth::check_origin(&Method::POST, &headers, &st.cfg.allowed_origins)?;
     if st.oidc.as_ref().is_some_and(|o| !o.config().password_login) {
-        return Err(ApiError::Forbidden("sign in with Kutup"));
+        return Err(ApiError::forbidden("password_login_disabled", "sign in with Kutup"));
     }
     let now = now();
     let username = b.username.trim();
@@ -387,7 +387,7 @@ async fn change_password(
 }
 
 async fn models(_u: CurrentUser, State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    let list = st.upstream.models().await.map_err(ApiError::Upstream)?;
+    let list = st.upstream.models().await.map_err(|e| ApiError::upstream("models_unavailable", e))?;
     remember_context_lengths(&st, &list);
     let ids: Vec<String> = list.into_iter().map(|(id, _)| id).collect();
     Ok(Json(
@@ -570,18 +570,20 @@ async fn export(
     u: CurrentUser,
     State(st): State<AppState>,
     Path(pid): Path<String>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     let id = conversation_id(&st, &u, &pid).await?;
     let conv = db::get_conversation(&st.pool, u.user.id, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     let messages = db::messages(&st.pool, id).await?;
-    let mut md = format!("# {}\n\n_Model: {}_\n\n", conv.title, conv.model);
+    let l = crate::i18n::pick(&headers);
+    let mut md = format!("# {}\n\n_{}: {}_\n\n", conv.title, l.export_model, conv.model);
     for m in &messages {
         let who = if m.role == "user" {
-            "You".to_string()
+            l.export_you.to_string()
         } else {
-            format!("Assistant ({})", m.model.as_deref().unwrap_or("?"))
+            format!("{} ({})", l.export_assistant, m.model.as_deref().unwrap_or("?"))
         };
         md.push_str(&format!("## {who}\n\n{}\n\n", m.content.trim_end()));
     }
@@ -605,16 +607,14 @@ async fn export(
 fn clean_title(t: &str) -> ApiResult<String> {
     let t = t.trim();
     if t.is_empty() || t.chars().count() > 200 {
-        return Err(ApiError::BadRequest(
-            "title must be 1-200 characters".into(),
-        ));
+        return Err(ApiError::bad("invalid_title", "title must be 1-200 characters").param("max", 200));
     }
     Ok(t.to_string())
 }
 
 fn check_model(m: &str) -> ApiResult<()> {
     if m.trim().is_empty() || m.len() > 200 {
-        return Err(ApiError::BadRequest("invalid model".into()));
+        return Err(ApiError::bad("invalid_model", "invalid model"));
     }
     Ok(())
 }
@@ -624,9 +624,11 @@ fn clean_prompt(p: Option<String>) -> ApiResult<Option<String>> {
     if p.as_ref()
         .is_some_and(|s| s.chars().count() > MAX_PROMPT_CHARS)
     {
-        return Err(ApiError::BadRequest(format!(
-            "system prompt is limited to {MAX_PROMPT_CHARS} characters"
-        )));
+        return Err(ApiError::bad(
+            "system_prompt_too_long",
+            format!("system prompt is limited to {MAX_PROMPT_CHARS} characters"),
+        )
+        .param("max", MAX_PROMPT_CHARS));
     }
     Ok(p)
 }
@@ -782,12 +784,14 @@ async fn send_message(
     let id = conversation_id(&st, &u, &pid).await?;
     let content = b.content.trim();
     if content.is_empty() {
-        return Err(ApiError::BadRequest("message is empty".into()));
+        return Err(ApiError::bad("message_empty", "message is empty"));
     }
     if content.chars().count() > MAX_MESSAGE_CHARS {
-        return Err(ApiError::BadRequest(format!(
-            "message is limited to {MAX_MESSAGE_CHARS} characters"
-        )));
+        return Err(ApiError::bad(
+            "message_too_long",
+            format!("message is limited to {MAX_MESSAGE_CHARS} characters"),
+        )
+        .param("max", MAX_MESSAGE_CHARS));
     }
     let mut conv = db::get_conversation(&st.pool, u.user.id, id)
         .await?
@@ -799,7 +803,7 @@ async fn send_message(
     {
         let mut running = st.running.lock().unwrap();
         if running.contains_key(&id) {
-            return Err(ApiError::Conflict("a reply is still being generated"));
+            return Err(ApiError::conflict("reply_running", "a reply is still being generated"));
         }
         running.insert(id, cancel.clone());
     }
@@ -886,7 +890,7 @@ async fn compact_conversation(
     {
         let mut running = st.running.lock().unwrap();
         if running.contains_key(&id) {
-            return Err(ApiError::Conflict("a reply is still being generated"));
+            return Err(ApiError::conflict("reply_running", "a reply is still being generated"));
         }
         running.insert(id, cancel);
     }
@@ -930,8 +934,9 @@ async fn compact_conversation(
         None => {
             let latest = crate::compaction::latest(&st.pool, id).await?.map(|c| c.id);
             if latest == before {
-                Err(ApiError::BadRequest(
-                    "nothing to compact yet, or the summary could not be made".into(),
+                Err(ApiError::bad(
+                    "nothing_to_compact",
+                    "nothing to compact yet, or the summary could not be made",
                 ))
             } else {
                 Ok(Json(json!({ "compaction": null })))
@@ -1327,7 +1332,7 @@ async fn generate(
             let _ = tx
                 .send(event(
                     "error",
-                    json!({ "error": "reply could not be saved" }),
+                    json!({ "error": "reply could not be saved", "code": "reply_not_saved" }),
                 ))
                 .await;
         }

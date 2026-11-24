@@ -280,6 +280,25 @@ State-changing requests must carry an allowed `Origin` header (CSRF protection o
 last active admin cannot be removed. Ten failed sign-ins for one username within 15 minutes
 block further attempts for that username until the window has passed.
 
+## Languages
+
+The web interface ships English and Turkish and follows the browser until someone picks a
+language in the language menu (the choice is kept per browser, in local storage and in the
+`kutup-lang` cookie). Adding a language:
+
+1. `web/src/locales/<code>.ts`: a copy of `en.ts` translated, typed `Messages`; the compiler
+   lists every text that is missing.
+2. One line in `web/src/languages.ts` (code, name in the language itself, Intl locale).
+3. `src/i18n.rs`: one more `Catalog` for the little text the server writes itself (the labels
+   of a Markdown export) and its entry in `LANGUAGES`.
+
+Refusals from the API carry a stable `code` next to the English `error` text
+(`{"error": "...", "code": "message_too_long", "params": {"max": 200000}}`), and so does the
+`error` event of a reply stream; the interface shows `errors.<code>` from the locale files and
+falls back to the English text. A reached usage limit is `"code": "limit"` with `window`,
+`kind`, `limit` and `retry_at` in `params` (and, as before, at the top level). `cargo test`
+fails when the server can send a code that `en.ts` has no text for.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for how to report a vulnerability.

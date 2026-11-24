@@ -1,5 +1,4 @@
-import i18n from './i18n'
-import { SERVER_ERRORS } from './serverErrors'
+import i18n, { locale } from './i18n'
 import type {
   FeedbackDetails,
   FeedbackItem,
@@ -23,9 +22,28 @@ export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The server's stable code (`errors.<code>` in the locale files), when it sent one. */
+    readonly code: string | undefined,
+    /** The server's own English wording. */
+    readonly raw: string = message,
   ) {
     super(message)
   }
+}
+
+/** A refusal as the server sends it: in responses and in a reply stream's `error` event. */
+export interface ServerError {
+  error?: string
+  code?: string
+  params?: Record<string, unknown>
+}
+
+/** The server's refusal in the reader's language: by code, else its English text. */
+export function serverMessage({ error, code, params }: ServerError, fallback = ''): string {
+  const text = error ?? fallback
+  if (code === 'limit') return limitMessage(params ?? {})
+  const key = `errors.${code}`
+  return code && i18n.exists(key) ? i18n.t(key, { ...params, detail: text }) : text
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -41,23 +59,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 async function toError(res: Response): Promise<ApiError> {
-  let msg = `HTTP ${res.status}`
+  let data: ServerError = {}
   try {
-    const data = (await res.json()) as {
-      error?: string
-      code?: string
-      window?: string
-      kind?: string
-      limit?: number
-      retry_at?: number
-    }
-    if (data.code === 'limit' && data.window && data.kind) return new ApiError(res.status, limitMessage(data))
-    if (data.error) msg = data.error
+    data = (await res.json()) as ServerError
   } catch {
     // not JSON
   }
-  const key = SERVER_ERRORS[msg]
-  return new ApiError(res.status, key ? i18n.t(key) : msg)
+  const text = data.error ?? `HTTP ${res.status}`
+  return new ApiError(res.status, serverMessage(data, text), data.code, text)
 }
 
 export const api = {
@@ -126,7 +135,7 @@ export interface StreamHandlers {
   compaction_start?: (d: Record<string, never>) => void
   compaction?: (d: { compaction: Compaction }) => void
   compaction_failed?: (d: { error: string }) => void
-  error?: (d: { error: string }) => void
+  error?: (d: ServerError) => void
 }
 
 /** Sends a message and reads the server-sent events of the reply until the stream ends. */
@@ -170,8 +179,9 @@ function dispatch(raw: string, handlers: StreamHandlers) {
 }
 
 /** "You reached your daily token limit (50,000). You can send again after 14:05." */
-export function limitMessage(d: { window?: string; kind?: string; limit?: number; retry_at?: number }): string {
-  const loc = i18n.resolvedLanguage === 'tr' ? 'tr-TR' : 'en-GB'
+function limitMessage(params: Record<string, unknown>): string {
+  const d = params as { window?: string; kind?: string; limit?: number; retry_at?: number }
+  const loc = locale()
   const when = d.retry_at
     ? new Date(d.retry_at * 1000).toLocaleString(loc, { weekday: 'short', hour: '2-digit', minute: '2-digit' })
     : ''

@@ -17,7 +17,6 @@ use crate::db::{self, User};
 use crate::error::{ApiError, ApiResult};
 use crate::limits::{self, Limits};
 use crate::now;
-use kutup_home_oidc_client::LinkRefusal;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
@@ -62,7 +61,7 @@ async fn create_user(
     let hash = auth::hash_password_async(b.password).await?;
     let id = db::create_user(&st.pool, username, &hash, b.is_admin, now())
         .await?
-        .ok_or(ApiError::Conflict("username is taken"))?;
+        .ok_or(ApiError::conflict("username_taken", "username is taken"))?;
     let user = db::get_user(&st.pool, id)
         .await?
         .ok_or(ApiError::NotFound)?;
@@ -87,7 +86,8 @@ async fn update_user(
         .await?
         .ok_or(ApiError::NotFound)?;
     if id == me.user.id && (b.is_admin == Some(false) || b.disabled == Some(true)) {
-        return Err(ApiError::Conflict(
+        return Err(ApiError::conflict(
+            "cannot_demote_self",
             "you cannot remove your own admin rights or disable yourself",
         ));
     }
@@ -95,14 +95,15 @@ async fn update_user(
         && !target.disabled
         && (b.is_admin == Some(false) || b.disabled == Some(true));
     if loses_admin && db::other_active_admins(&st.pool, id).await? == 0 {
-        return Err(ApiError::Conflict("at least one active admin must remain"));
+        return Err(ApiError::conflict("last_admin", "at least one active admin must remain"));
     }
 
     let now = now();
     if let Some(p) = b.password {
         if id == me.user.id {
-            return Err(ApiError::BadRequest(
-                "change your own passphrase in your account settings".into(),
+            return Err(ApiError::bad(
+                "own_passphrase_in_settings",
+                "change your own passphrase in your account settings",
             ));
         }
         auth::check_new_password(&p)?;
@@ -130,13 +131,13 @@ async fn delete_user(
     Path(id): Path<i64>,
 ) -> ApiResult<StatusCode> {
     if id == me.user.id {
-        return Err(ApiError::Conflict("you cannot delete yourself"));
+        return Err(ApiError::conflict("cannot_delete_self", "you cannot delete yourself"));
     }
     let target = db::get_user(&st.pool, id)
         .await?
         .ok_or(ApiError::NotFound)?;
     if target.is_admin && !target.disabled && db::other_active_admins(&st.pool, id).await? == 0 {
-        return Err(ApiError::Conflict("at least one active admin must remain"));
+        return Err(ApiError::conflict("last_admin", "at least one active admin must remain"));
     }
     cancel_running(&st, id).await?;
     // sessions, chats and messages go with the user (ON DELETE CASCADE)
@@ -162,15 +163,14 @@ async fn link_user(
     }
     let subject = b.subject.trim();
     if subject.is_empty() || subject.chars().count() > 255 || subject.chars().any(char::is_control) {
-        return Err(ApiError::BadRequest("subject: 1-255 characters".into()));
+        return Err(ApiError::bad("invalid_subject", "subject: 1-255 characters").param("max", 255));
     }
     match db::link_oidc(&st.pool, id, subject, now()).await? {
         Ok(()) => {
             tracing::info!(user_id = id, sub = %subject, admin = %me.user.username, "user linked to a Kutup account by an admin");
             Ok(StatusCode::NO_CONTENT)
         }
-        Err(LinkRefusal::NoSuchUser) => Err(ApiError::NotFound),
-        Err(why) => Err(ApiError::Conflict(why.message())),
+        Err(why) => Err(ApiError::link_refused(why)),
     }
 }
 

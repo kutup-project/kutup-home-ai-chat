@@ -4,8 +4,7 @@ import { Archive, ArrowLeft, Download, MoreVertical, ScrollText, Sparkles } from
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useConversations, useSession } from '../App'
-import { api, sendMessage } from '../api'
-import { SERVER_ERRORS } from '../serverErrors'
+import { api, sendMessage, serverMessage } from '../api'
 import type { Compaction, ContextInfo, Conversation, Message } from '../types'
 import { Button } from '../ui/components/button'
 import {
@@ -207,7 +206,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
               d ? { ...d, steps: d.steps.map((x) => (x.id === step.id ? { ...step, pending: false } : x)) } : d,
             ),
           done: ({ message }) => setMessages((list) => [...list, message]),
-          error: ({ error }) => setError(SERVER_ERRORS[error] ? t(SERVER_ERRORS[error]) : error),
+          error: (e) => setError(serverMessage(e)),
         },
       )
     } catch (e) {

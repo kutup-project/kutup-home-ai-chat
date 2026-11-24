@@ -20,6 +20,7 @@ mod config;
 mod db;
 mod error;
 mod feedback;
+mod i18n;
 #[cfg(test)]
 mod kutup_tests;
 mod limits;

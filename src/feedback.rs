@@ -37,13 +37,13 @@ fn clean_details(details: Option<Map<String, Value>>) -> ApiResult<Option<String
     let mut kept = Map::new();
     for (key, value) in details {
         if !DETAIL_KEYS.contains(&key.as_str()) {
-            return Err(ApiError::BadRequest("unknown detail".into()));
+            return Err(ApiError::bad("feedback_unknown_detail", "unknown detail"));
         }
         let Value::String(text) = value else {
-            return Err(ApiError::BadRequest("details are text".into()));
+            return Err(ApiError::bad("feedback_detail_not_text", "details are text"));
         };
         if text.chars().count() > MAX_DETAIL_CHARS {
-            return Err(ApiError::BadRequest("a detail is too long".into()));
+            return Err(ApiError::bad("feedback_detail_too_long", "a detail is too long").param("max", MAX_DETAIL_CHARS));
         }
         kept.insert(key, Value::String(text));
     }
@@ -57,14 +57,14 @@ pub async fn send(
     Json(req): Json<SendFeedback>,
 ) -> ApiResult<StatusCode> {
     if !KINDS.contains(&req.kind.as_str()) {
-        return Err(ApiError::BadRequest("unknown kind".into()));
+        return Err(ApiError::bad("feedback_unknown_kind", "unknown kind"));
     }
     let message = req.message.trim();
     if message.is_empty() {
-        return Err(ApiError::BadRequest("the message is empty".into()));
+        return Err(ApiError::bad("feedback_empty", "the message is empty"));
     }
     if message.chars().count() > MAX_MESSAGE_CHARS {
-        return Err(ApiError::BadRequest("the message is too long".into()));
+        return Err(ApiError::bad("feedback_too_long", "the message is too long").param("max", MAX_MESSAGE_CHARS));
     }
     let details = clean_details(req.details)?;
     let t = now();
@@ -139,7 +139,7 @@ pub async fn admin_list(
     let resolved = match q.status.as_deref() {
         None | Some("open") => false,
         Some("resolved") => true,
-        Some(_) => return Err(ApiError::BadRequest("unknown status".into())),
+        Some(_) => return Err(ApiError::bad("feedback_unknown_status", "unknown status")),
     };
     Ok(Json(list(&st.pool, resolved).await?))
 }
@@ -157,7 +157,7 @@ pub async fn admin_resolve(
     Json(r): Json<Resolve>,
 ) -> ApiResult<StatusCode> {
     if !["done", "dismissed"].contains(&r.resolution.as_str()) {
-        return Err(ApiError::BadRequest("unknown resolution".into()));
+        return Err(ApiError::bad("feedback_unknown_resolution", "unknown resolution"));
     }
     let done = sqlx::query(
         "UPDATE feedback SET resolved_at = ?1, resolution = ?2 WHERE id = ?3 AND resolved_at IS NULL",

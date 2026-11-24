@@ -106,12 +106,14 @@ impl Limits {
             self.month_messages,
         ];
         if counts.iter().flatten().any(|v| *v < 0) {
-            return Err(ApiError::BadRequest("limits cannot be negative".into()));
+            return Err(ApiError::bad("limit_negative", "limits cannot be negative"));
         }
         if self.max_output_tokens.is_some_and(|v| v < 1) {
-            return Err(ApiError::BadRequest(
-                "max output tokens must be at least 1".into(),
-            ));
+            return Err(ApiError::bad(
+                "max_output_tokens_too_low",
+                "max output tokens must be at least 1",
+            )
+            .param("min", 1));
         }
         Ok(())
     }
