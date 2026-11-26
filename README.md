@@ -1,4 +1,19 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/chat-dark.png" />
+  <img src="docs/screenshots/chat.png" alt="Kutup Home AI Chat: a conversation with code" width="900" />
+</picture>
+
 # kutup-home-ai-chat
+
+**Chat with your own models: a fast web UI for any OpenAI-compatible server, with web search, page reading and long conversations that compact themselves.**
+
+![Rust](https://img.shields.io/badge/Rust-1.94-000000?logo=rust) ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react) ![TypeScript](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript) ![SQLite](https://img.shields.io/badge/SQLite-embedded-003B57?logo=sqlite) ![License](https://img.shields.io/badge/License-AGPL--3.0--only-green)
+
+</div>
+
+---
 
 A small self-hosted chat UI for any OpenAI-compatible endpoint (vLLM, llama.cpp, LiteLLM, …): a
 static web frontend and one Rust binary that keeps users and chat history in SQLite. It is part of
@@ -14,8 +29,8 @@ provider) for sign-in.
 The repository is `kutup-home-ai-chat`; the binary, the systemd unit, the default paths and the
 environment variables are named `kutup-ai-chat` / `KUTUP_AI_CHAT_*`.
 
-**Status:** version 0.1.0, early. It is used by its author at home; there are no releases or
-prebuilt binaries yet, and the configuration and API may still change.
+> **Status:** version 0.1.0, early. It is used by its author at home; there are no releases or
+> prebuilt binaries yet, and the configuration and API may still change.
 
 ## Features
 
@@ -96,8 +111,15 @@ systemctl daemon-reload && systemctl enable --now kutup-ai-chat
 kutup-ai-chat create-admin alice /etc/kutup-ai-chat/config.toml   # first admin (prompts for the passphrase)
 ```
 
-The service listens on plain HTTP; put a reverse proxy with TLS in front of it and list its
-public origin in `allowed_origins`.
+The service listens on plain HTTP; put the reverse proxy in front of it and list its public
+origin in `allowed_origins`. The supported proxy is [koru](https://github.com/koru-project/koru), which terminates TLS:
+
+```toml
+[[site]]
+hosts = ["chat.example.com"]
+upstreams = ["http://127.0.0.1:8090"]
+read_timeout_secs = 600     # a reply can take a while before its first token
+```
 
 The unit uses `DynamicUser`: run the commands below as root (`/var/lib/kutup-ai-chat` then points
 to `/var/lib/private/kutup-ai-chat`).
@@ -316,4 +338,4 @@ that serves `static_dir` also serves it at `/THIRD-PARTY-LICENSES.txt`. It is ge
 
 **AGPL-3.0-only** — Copyright (c) 2026 Alperen Albayrak. See [LICENSE](LICENSE).
 
-The Kutup name and logo are not granted by the AGPL; see [TRADEMARK.md](https://github.com/kutupbt/kutup/blob/main/TRADEMARK.md) in the main repository.
+The Kutup names and the three-diamond mark are not granted by the AGPL; see [TRADEMARK.md](TRADEMARK.md).
