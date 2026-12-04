@@ -85,6 +85,7 @@ export const tr: Messages = {
     export: 'Markdown olarak dışa aktar',
     emptyTitle: 'Size nasıl yardımcı olabilirim?',
     remoteBusy: 'Bir yanıt oluşturuluyor…',
+    toLatest: 'Son mesaja git',
     loadFailed: 'Bu sohbet yüklenemedi',
     sendFailed: 'Gönderilemedi',
     modelFailed: 'Model değiştirilemedi',

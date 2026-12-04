@@ -47,8 +47,11 @@ const CALLOUT_ICONS: Record<CalloutKind, LucideIcon> = {
 
 const COPIED_MS = 1500
 
-/** A code block: its title bar when the fence names one, and a copy button. */
-function CodeBlock({ pre, title }: { pre: ComponentProps<'pre'>; title: string | null }) {
+/**
+ * A code block under a header bar: the fence's title, else its language, and a copy button
+ * that never covers the code (long first lines stay readable on phones).
+ */
+function CodeBlock({ pre, label }: { pre: ComponentProps<'pre'>; label: string | null }) {
   const { t } = useTranslation()
   const preRef = useRef<HTMLPreElement>(null)
   const [copied, setCopied] = useState(false)
@@ -73,19 +76,23 @@ function CodeBlock({ pre, title }: { pre: ComponentProps<'pre'>; title: string |
   delete rest.node
   return (
     <div className="code-block">
-      {title ? <div className="code-block-title">{title}</div> : null}
-      <div className="code-block-body">
-        <pre ref={preRef} {...rest} className={title ? 'has-title' : undefined} />
+      <div className="code-block-head">
+        <span className="code-block-label">{label}</span>
         <button
           type="button"
           onClick={() => void copy()}
           aria-label={copied ? t('editor.code.copied') : t('editor.code.copy')}
-          title={copied ? t('editor.code.copied') : t('editor.code.copy')}
           className="code-block-copy"
         >
           {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+          {/* both words take the same place, so the bar never shifts */}
+          <span className="code-block-copy-text" aria-hidden>
+            <span className={copied ? 'invisible' : undefined}>{t('editor.code.copy')}</span>
+            <span className={copied ? undefined : 'invisible'}>{t('editor.code.copied')}</span>
+          </span>
         </button>
       </div>
+      <pre ref={preRef} {...rest} />
     </div>
   )
 }
@@ -207,7 +214,8 @@ function ChatMarkdownImpl({
                 return <MermaidBlock source={src} streaming={streaming} />
               }
               const title = (codeEl.props as Record<string, unknown>)['data-title']
-              return <CodeBlock pre={props} title={typeof title === 'string' ? title : null} />
+              const lang = /(?:^|\s)language-([\w+#.-]+)/.exec(cls)?.[1] ?? null
+              return <CodeBlock pre={props} label={typeof title === 'string' ? title : lang} />
             }
             return <pre {...props} />
           },

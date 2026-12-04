@@ -86,6 +86,7 @@ export const en = {
     export: 'Export as Markdown',
     emptyTitle: 'What can I help with?',
     remoteBusy: 'A reply is being generated…',
+    toLatest: 'Jump to the latest message',
     loadFailed: 'Could not load this chat',
     sendFailed: 'Sending failed',
     modelFailed: 'Could not change the model',

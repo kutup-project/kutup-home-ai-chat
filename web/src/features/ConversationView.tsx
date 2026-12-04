@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Archive, ArrowLeft, Download, MoreVertical, ScrollText, Sparkles } from 'lucide-react'
+import { Archive, ArrowDown, ArrowLeft, Download, MoreVertical, ScrollText, Sparkles } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useConversations, useSession } from '../App'
@@ -86,6 +86,8 @@ export function ConversationView({ conversationId }: { conversationId: string | 
   const jumpTo = Number(searchParams.get('m')) || null
   const [flashId, setFlashId] = useState<number | null>(null)
   const stick = useRef(true)
+  // scrolled up from the newest message: a button brings the reader back
+  const [away, setAway] = useState(false)
 
   const load = useCallback(async () => {
     if (conversationId === null) return
@@ -145,7 +147,16 @@ export function ConversationView({ conversationId }: { conversationId: string | 
 
   const onScroll = () => {
     const el = scroller.current
-    if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96
+    if (!el) return
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 96
+    setAway(!stick.current)
+  }
+
+  const toLatest = () => {
+    const el = scroller.current
+    if (!el) return
+    stick.current = true
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
   }
 
   const send = async (content: string, replaceFrom?: number) => {
@@ -318,49 +329,67 @@ export function ConversationView({ conversationId }: { conversationId: string | 
         ) : null}
       </div>
 
-      <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-        <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
-          {loading ? <p className="text-center text-sm text-muted-foreground">{t('common.loading')}</p> : null}
-          {!loading && messages.length === 0 && !draft ? (
-            <div className="mt-[16vh] flex flex-col items-center gap-2 text-center">
-              <Sparkles className="size-9 text-primary" aria-hidden />
-              <p className="font-display text-xl font-semibold">{t('thread.emptyTitle')}</p>
-              <p className="font-mono text-xs text-muted-foreground">{model}</p>
-            </div>
-          ) : null}
-          {messages.map((m, i) => {
-            // a divider after the last message folded into each summary
-            const folded = compactions.filter(
-              (c) => c.upto_message_id >= m.id && (messages[i + 1] === undefined || c.upto_message_id < messages[i + 1].id),
-            )
-            return (
-              <div key={m.id} id={`msg-${m.id}`} className={cn('scroll-mt-24 rounded-xl transition-shadow duration-700', flashId === m.id && 'ring-2 ring-status-warn ring-offset-4 ring-offset-background')}>
-                {m.role === 'user' ? (
-                  <UserBubble message={m} busy={generating} onEdit={(c) => void send(c, m.id)} />
-                ) : (
-                  <AssistantMessage
-                    message={m}
-                    canRetry={m.id === lastAssistantId && !generating && !!lastUser}
-                    onRetry={() => lastUser && void send(lastUser.content, lastUser.id)}
-                  />
-                )}
-                {folded.map((c) => (
-                  <CompactionDivider key={`c${c.id}`} compaction={c} />
-                ))}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
+            {loading ? <p className="text-center text-sm text-muted-foreground">{t('common.loading')}</p> : null}
+            {!loading && messages.length === 0 && !draft ? (
+              <div className="mt-[16vh] flex flex-col items-center gap-2 text-center">
+                <Sparkles className="size-9 text-primary" aria-hidden />
+                <p className="font-display text-xl font-semibold">{t('thread.emptyTitle')}</p>
+                <p className="font-mono text-xs text-muted-foreground">{model}</p>
               </div>
-            )
-          })}
-          {compacting ? <CompactingNotice /> : null}
-          {draft ? <StreamingMessage content={draft.content} reasoning={draft.reasoning} steps={draft.steps} queued={draft.queued} /> : null}
-          {remoteBusy && !busy ? (
-            <p className="text-center text-sm text-muted-foreground">{t('thread.remoteBusy')}</p>
-          ) : null}
-          {error ? (
-            <p role="alert" className="text-center text-sm text-destructive">
-              {error}
-            </p>
-          ) : null}
+            ) : null}
+            {messages.map((m, i) => {
+              // a divider after the last message folded into each summary
+              const folded = compactions.filter(
+                (c) => c.upto_message_id >= m.id && (messages[i + 1] === undefined || c.upto_message_id < messages[i + 1].id),
+              )
+              return (
+                <div key={m.id} id={`msg-${m.id}`} className={cn('scroll-mt-24 rounded-xl transition-shadow duration-700', flashId === m.id && 'ring-2 ring-status-warn ring-offset-4 ring-offset-background')}>
+                  {m.role === 'user' ? (
+                    <UserBubble message={m} busy={generating} onEdit={(c) => void send(c, m.id)} />
+                  ) : (
+                    <AssistantMessage
+                      message={m}
+                      canRetry={m.id === lastAssistantId && !generating && !!lastUser}
+                      onRetry={() => lastUser && void send(lastUser.content, lastUser.id)}
+                    />
+                  )}
+                  {folded.map((c) => (
+                    <CompactionDivider key={`c${c.id}`} compaction={c} />
+                  ))}
+                </div>
+              )
+            })}
+            {compacting ? <CompactingNotice /> : null}
+            {draft ? <StreamingMessage content={draft.content} reasoning={draft.reasoning} steps={draft.steps} queued={draft.queued} /> : null}
+            {remoteBusy && !busy ? (
+              <p className="text-center text-sm text-muted-foreground">{t('thread.remoteBusy')}</p>
+            ) : null}
+            {error ? (
+              <p role="alert" className="text-center text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
+          </div>
         </div>
+        {/* over the messages, so showing it moves nothing */}
+        <Button
+          variant="outline"
+          size="icon"
+          onClick={toLatest}
+          aria-label={t('thread.toLatest')}
+          title={t('thread.toLatest')}
+          tabIndex={away ? 0 : -1}
+          aria-hidden={!away}
+          className={cn(
+            'absolute bottom-3 left-1/2 size-10 -translate-x-1/2 rounded-full bg-background shadow-md transition-opacity',
+            away ? 'opacity-100' : 'pointer-events-none opacity-0',
+          )}
+        >
+          <ArrowDown />
+        </Button>
       </div>
 
       <div className="shrink-0 border-t border-border px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 md:px-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pt-3">
