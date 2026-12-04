@@ -4,7 +4,7 @@
 
 Please report security problems privately through GitHub's private vulnerability reporting:
 open the repository's **Security** tab and choose **Report a vulnerability**
-(<https://github.com/kutupbt/kutup-home-ai-chat/security/advisories/new>).
+(<https://github.com/kutup-project/kutup-home-ai-chat/security/advisories/new>).
 
 Do not open a public issue for a vulnerability, and please do not send reports by e-mail.
 

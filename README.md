@@ -17,13 +17,13 @@
 
 A small self-hosted chat UI for any OpenAI-compatible endpoint (vLLM, llama.cpp, LiteLLM, …): a
 static web frontend and one Rust binary that keeps users and chat history in SQLite. It is part of
-**Kutup Home**, a set of self-hosted apps by the author of [Kutup](https://github.com/kutupbt/kutup);
+**Kutup Home**, a set of self-hosted apps by the author of [Kutup](https://github.com/kutup-project/kutup);
 each app can be used alone. This one optionally works with
-[kutup-home-ai-gateway](https://github.com/kutupbt/kutup-home-ai-gateway) (or any other
+[kutup-home-ai-gateway](https://github.com/kutup-project/kutup-home-ai-gateway) (or any other
 OpenAI-compatible endpoint) as the model server,
-[kutup-home-crawl](https://github.com/kutupbt/kutup-home-crawl) to read web pages and PDFs,
+[kutup-home-crawl](https://github.com/kutup-project/kutup-home-crawl) to read web pages and PDFs,
 [SearXNG](https://github.com/searxng/searxng) for web search and
-[kutup-home-account](https://github.com/kutupbt/kutup-home-account) (or another OpenID Connect
+[kutup-home-account](https://github.com/kutup-project/kutup-home-account) (or another OpenID Connect
 provider) for sign-in.
 
 The repository is `kutup-home-ai-chat`; the binary, the systemd unit, the default paths and the
@@ -196,7 +196,7 @@ error. Secrets come from the environment, not from the file:
 
 Without `[oidc]` there is only the username + passphrase form. With it, the sign-in page gets a
 "Sign in with …" button. The client is the shared crate
-[kutup-home-oidc-client](https://github.com/kutupbt/kutup-home-oidc-client): authorization code
+[kutup-home-oidc-client](https://github.com/kutup-project/kutup-home-oidc-client): authorization code
 flow with PKCE, scopes `openid profile email groups`, ID tokens signed with ES256.
 
 The provider must be reachable over HTTPS from this server. Its certificate is checked against
