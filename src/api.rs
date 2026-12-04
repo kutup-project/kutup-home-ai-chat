@@ -390,9 +390,35 @@ async fn models(_u: CurrentUser, State(st): State<AppState>) -> ApiResult<Json<V
     let list = st.upstream.models().await.map_err(|e| ApiError::upstream("models_unavailable", e))?;
     remember_context_lengths(&st, &list);
     let ids: Vec<String> = list.into_iter().map(|(id, _)| id).collect();
-    Ok(Json(
-        json!({ "models": ids, "default": st.cfg.upstream.default_model }),
-    ))
+    let default = served_default(&st.cfg.upstream.default_model, &ids);
+    Ok(Json(json!({ "models": ids, "default": default })))
+}
+
+/// The model a new chat starts with: the configured one while the upstream serves it, else
+/// the first model it does serve (the upstream may run another model than the configured
+/// one). The configured one when the upstream serves none.
+fn served_default(preferred: &str, served: &[String]) -> String {
+    if served.iter().any(|m| m == preferred) {
+        return preferred.to_string();
+    }
+    served.first().map_or_else(|| preferred.to_string(), Clone::clone)
+}
+
+/// [`served_default`] for the upstream's current list; the configured model when the
+/// upstream cannot be asked (sending then reports that it is unreachable).
+async fn current_default(st: &AppState) -> String {
+    let preferred = &st.cfg.upstream.default_model;
+    match st.upstream.models().await {
+        Ok(list) => {
+            remember_context_lengths(st, &list);
+            let ids: Vec<String> = list.into_iter().map(|(id, _)| id).collect();
+            served_default(preferred, &ids)
+        }
+        Err(e) => {
+            tracing::warn!("models for a new chat: {e}");
+            preferred.clone()
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -443,9 +469,10 @@ async fn create_conversation(
     Json(b): Json<CreateBody>,
 ) -> ApiResult<(StatusCode, Json<Conversation>)> {
     let title = clean_title(b.title.as_deref().unwrap_or(NEW_TITLE))?;
-    let model = b
-        .model
-        .unwrap_or_else(|| st.cfg.upstream.default_model.clone());
+    let model = match b.model {
+        Some(m) => m,
+        None => current_default(&st).await,
+    };
     check_model(&model)?;
     let prompt = clean_prompt(b.system_prompt)?;
     let conv = db::create_conversation(
@@ -1483,6 +1510,16 @@ fn today() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn served_default_prefers_the_configured_model_while_it_is_served() {
+        let served = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(served_default("r/Daisy", &served(&["r/Daisy", "r/Qwen"])), "r/Daisy");
+        // another model running upstream: the first one served
+        assert_eq!(served_default("r/Daisy", &served(&["r/Qwen", "x/Other"])), "r/Qwen");
+        // nothing served: the configured one
+        assert_eq!(served_default("r/Daisy", &[]), "r/Daisy");
+    }
 
     #[test]
     fn date_and_tool_input() {

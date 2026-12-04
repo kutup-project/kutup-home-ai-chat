@@ -162,7 +162,7 @@ error. Secrets come from the environment, not from the file:
 | `cookie_secure` | `true` | `Secure` cookies; `false` only for plain-HTTP development |
 | `session_days` | `30` | a session ends after this many days without use |
 | `upstream.base_url` | required | OpenAI-compatible base URL ending in `/v1` |
-| `upstream.default_model` | required | model of new chats |
+| `upstream.default_model` | required | model of new chats while the upstream serves it; otherwise new chats start with the first model it serves |
 | `upstream.system_prompt` | unset | system prompt of chats without their own |
 | `upstream.read_timeout_secs` | `300` | a stream that sends nothing for this long fails |
 | `upstream.context_window` | `131072` | context window (tokens, at least 4096) of models that are not in `context_windows` and whose size the upstream does not report (`context_length` in `/v1/models`) |
@@ -274,12 +274,12 @@ Everything under `/api` is JSON and needs the session cookie unless noted.
 | POST | `/api/logout` | ends the session → `{redirect}`: the provider's sign-out URL for a session that began with OIDC sign-in, else `null` |
 | GET | `/auth/kutup/login?next=/path` | starts an OIDC sign-in (redirect to the provider) |
 | GET | `/auth/kutup/callback` | the provider's redirect back → session cookie |
-| GET | `/api/me` | current user, default model, version, whether web tools are configured, `kutup`: `{label, linked}` when OIDC is configured |
+| GET | `/api/me` | current user, configured default model, version, whether web tools are configured, `kutup`: `{label, linked}` when OIDC is configured |
 | GET | `/api/apps` | the app switcher's list → `{current, apps: [{id, name, url, kind, icon}]}`; empty without a linked account |
 | POST | `/api/me/password` | `{current, new}`; signs out other sessions |
 | GET | `/api/me/usage` | the caller's usage per window and the limits that apply |
 | POST | `/api/me/kutup-link` | starts linking the caller to their provider account → `{url}` to go to; the outcome comes back as `/settings?kutup_link=linked\|in_use\|already_linked\|denied\|failed` |
-| GET | `/api/models` | models from the upstream |
+| GET | `/api/models` | models from the upstream and `default`: the configured model while served, else the first served |
 | GET | `/api/search?q=…&limit=…` | full-text search in the caller's messages |
 | POST | `/api/feedback` | `{kind: bug\|feature\|other, message, details?}` for the admins |
 | GET/POST | `/api/conversations` | list / create (`{title?, model?, system_prompt?}`) |

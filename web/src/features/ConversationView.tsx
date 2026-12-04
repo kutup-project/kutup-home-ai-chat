@@ -72,6 +72,8 @@ export function ConversationView({ conversationId }: { conversationId: string | 
   const [error, setError] = useState<string | null>(null)
   const [models, setModels] = useState<string[]>([])
   const [model, setModel] = useState(me.default_model)
+  // a new chat follows the model the server actually serves until one is picked here
+  const picked = useRef(false)
   const [promptOpen, setPromptOpen] = useState(false)
   const [compactOpen, setCompactOpen] = useState(false)
   const [compactions, setCompactions] = useState<Compaction[]>([])
@@ -116,10 +118,13 @@ export function ConversationView({ conversationId }: { conversationId: string | 
 
   useEffect(() => {
     api.models().then(
-      (m) => setModels(m.models),
+      (m) => {
+        setModels(m.models)
+        if (conversationId === null && !picked.current) setModel(m.default)
+      },
       () => setModels([]),
     )
-  }, [])
+  }, [conversationId])
 
   useEffect(() => {
     if (!jumpTo || loading) return
@@ -227,6 +232,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
   }
 
   const changeModel = async (m: string) => {
+    picked.current = true
     setModel(m)
     if (!conv) return
     try {
