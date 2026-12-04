@@ -51,17 +51,18 @@ export function ContextMeter({ info, onCompact }: { info: ContextInfo; onCompact
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-xs text-muted-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-0.5 font-mono text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={label}
         >
-          <svg viewBox="0 0 18 18" className="size-4 -rotate-90" aria-hidden>
+          <svg viewBox="0 0 18 18" className="size-3.5 -rotate-90" aria-hidden>
             <circle cx="9" cy="9" r={r} fill="none" strokeWidth="2.5" className="stroke-muted" />
             <circle cx="9" cy="9" r={r} fill="none" strokeWidth="2.5" strokeLinecap="round" className={RING[level]} strokeDasharray={`${ratio * c} ${c}`} />
           </svg>
-          <span className="hidden sm:inline">{Math.round(ratio * 100)}%</span>
+          {/* the number, not only the ring: a thin ring alone reads as a spinner */}
+          <span>{Math.round(ratio * 100)}%</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-[22rem] max-w-[calc(100vw-2rem)]">
+      <PopoverContent align="start" className="w-[22rem] max-w-[calc(100vw-2rem)]">
         <ContextDetails
           info={info}
           onCompact={

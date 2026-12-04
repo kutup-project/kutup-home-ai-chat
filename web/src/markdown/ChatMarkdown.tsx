@@ -182,6 +182,16 @@ function ChatMarkdownImpl({
             }
             return <div {...rest} />
           },
+          table(props) {
+            // wide tables scroll on their own instead of squeezing every column on a phone
+            const rest: ComponentProps<'table'> & { node?: unknown } = { ...props }
+            delete rest.node
+            return (
+              <div className="table-scroll">
+                <table {...rest} />
+              </div>
+            )
+          },
           a(props) {
             const rest: ComponentProps<'a'> & { node?: unknown } = { ...props }
             delete rest.node

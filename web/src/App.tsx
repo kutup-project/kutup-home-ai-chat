@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, Route, Routes, useMatch, useNavigate, useSearchParams } from 'react-router-dom'
 import { Inbox, MessageSquare, Search, Settings, SquarePen, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api } from './api'
@@ -99,6 +99,12 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
     [items, loaded, upsert, remove, rename],
   )
 
+  // An open chat has its own bar (back, title, model): on phones it takes the whole screen.
+  const [params] = useSearchParams()
+  const chatMatch = useMatch('/c/:id')
+  const rootMatch = useMatch('/')
+  const inChat = chatMatch !== null || (rootMatch !== null && params.get('new') === '1')
+
   const apps = useAppList(api.apps)
   const signOut = () => {
     void api
@@ -120,6 +126,7 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
       <AppShell
         appName=""
         flush
+        phoneHeader={!inChat}
         primaryAction={
           <Button
             variant="chrome"

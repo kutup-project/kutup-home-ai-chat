@@ -245,32 +245,46 @@ export function ConversationView({ conversationId }: { conversationId: string | 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Conversation bar, as Kutup Chat's: back (phones), title, actions. */}
-      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-2 md:px-4">
-        <Button asChild variant="ghost" size="icon" className="md:hidden" aria-label={t('thread.back')}>
+      {/* Conversation bar, as Kutup Chat's: back (phones), the title with the model and the
+          context meter under it (so the title keeps the width), then the chat's menu. */}
+      <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-1.5 md:gap-2 md:px-4">
+        <Button asChild variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label={t('thread.back')}>
           <Link to="/">
             <ArrowLeft />
           </Link>
         </Button>
-        {conv ? null : <Sparkles className="ml-1 size-5 text-primary" aria-hidden />}
-        <h1 className="min-w-0 flex-1 truncate font-display text-base font-semibold">
-          {conv?.title ?? t('thread.newChat')}
-        </h1>
-        {context ? (
-          <ContextMeter info={context} onCompact={!generating && messages.length >= 4 ? () => setCompactOpen(true) : undefined} />
-        ) : null}
-        <Select value={model} onValueChange={(v) => void changeModel(v)} disabled={generating}>
-          <SelectTrigger className="h-8 w-auto max-w-[45vw] gap-2 font-mono text-xs md:max-w-64" aria-label={t('thread.model')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent align="end">
-            {modelOptions.map((m) => (
-              <SelectItem key={m} value={m} className="font-mono text-xs">
-                {m}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="flex min-w-0 flex-1 flex-col justify-center pl-1 lg:pl-0">
+          <h1 className="flex min-w-0 items-center gap-1.5 font-display text-[0.95rem] font-semibold leading-5">
+            {conv ? null : <Sparkles className="size-4 shrink-0 text-primary" aria-hidden />}
+            <span className="truncate">{conv?.title ?? t('thread.newChat')}</span>
+          </h1>
+          <div className="flex h-5 min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            <Select value={model} onValueChange={(v) => void changeModel(v)} disabled={generating}>
+              <SelectTrigger
+                className={cn(
+                  'h-5 w-auto min-w-0 justify-start gap-0.5 rounded-sm border-0 bg-transparent px-0.5 py-0 font-mono text-xs text-muted-foreground',
+                  'hover:text-foreground focus:ring-offset-0 [&>svg]:size-3.5',
+                )}
+                aria-label={t('thread.model')}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="start">
+                {modelOptions.map((m) => (
+                  <SelectItem key={m} value={m} className="font-mono text-xs">
+                    {m}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {context ? (
+              <>
+                <span aria-hidden>·</span>
+                <ContextMeter info={context} onCompact={!generating && messages.length >= 4 ? () => setCompactOpen(true) : undefined} />
+              </>
+            ) : null}
+          </div>
+        </div>
         {conv ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -343,7 +357,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-border px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+      <div className="shrink-0 border-t border-border px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 md:px-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pt-3">
         <div className="mx-auto max-w-3xl">
           <Composer
             generating={generating}

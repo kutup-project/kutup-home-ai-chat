@@ -124,7 +124,7 @@ export function AssistantMessage({
           <AlertCircle className="size-3.5" aria-hidden /> {m.error ?? t('message.error')}
         </p>
       ) : null}
-      <div className="mt-1.5 flex h-7 flex-wrap items-center gap-0.5 text-xs text-muted-foreground">
+      <div className="mt-1.5 flex h-7 items-center gap-0.5 text-xs text-muted-foreground">
         {m.content ? (
           <Tooltip label={copied ? t('message.copied') : t('message.copy')}>
             <Button variant="ghost" size="icon" className="size-7" aria-label={t('message.copyReply')} onClick={() => void copy()}>
@@ -139,9 +139,11 @@ export function AssistantMessage({
             </Button>
           </Tooltip>
         ) : null}
-        <span className="ml-1 font-mono">
+        <span className="ml-1 min-w-0 truncate font-mono">
           {m.model}
-          {m.completion_tokens != null ? ` · ${m.prompt_tokens ?? 0} → ${m.completion_tokens} tok` : ''}
+          {m.completion_tokens != null ? (
+            <span className="hidden sm:inline">{` · ${m.prompt_tokens ?? 0} → ${m.completion_tokens} tok`}</span>
+          ) : null}
           {` · ${time(m.created_at)}`}
         </span>
       </div>

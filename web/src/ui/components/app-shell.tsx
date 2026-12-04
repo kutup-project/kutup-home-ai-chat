@@ -21,7 +21,9 @@ import { Spine } from './spine'
  * where Google and Microsoft put them.
  *
  * Below `md` the sidebar becomes a slide-in sheet opened from the header;
- * it closes itself on navigation.
+ * it closes itself on navigation. A page that brings its own bar (an open
+ * chat, with back and title) can take the whole phone screen: `phoneHeader`
+ * false hides the header below `md`.
  */
 export interface AppShellProps {
   /** The app's short name next to the logo: "Drive", "Chat", "Account". */
@@ -36,6 +38,8 @@ export interface AppShellProps {
   flush?: boolean
   /** Shown above the content, under the header: the account's state (HeadStateBanner). */
   banner?: ReactNode
+  /** Show the header on phones too (default). False: the page has its own bar there. */
+  phoneHeader?: boolean
   children: ReactNode
 }
 
@@ -103,7 +107,12 @@ export function AppShell(props: AppShellProps) {
       </DialogPrimitive.Root>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center gap-2 border-b border-border bg-background/95 px-3 backdrop-blur-sm md:px-6">
+        <header
+          className={cn(
+            'sticky top-0 z-30 h-14 shrink-0 items-center gap-2 border-b border-border bg-background/95 px-3 backdrop-blur-sm md:flex md:px-6',
+            props.phoneHeader === false ? 'hidden' : 'flex',
+          )}
+        >
           <Button
             variant="ghost"
             size="icon"

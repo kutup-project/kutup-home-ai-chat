@@ -35,7 +35,7 @@ export function ToolSteps({ steps, live = false }: { steps: LiveStep[]; live?: b
     <details className="group/tools mb-2 text-sm" open={live}>
       <summary className="flex w-fit cursor-pointer select-none items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-muted">
         {running ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Globe className="size-3.5" aria-hidden />}
-        {t('tools.summary', { searches, reads })}
+        {t('tools.summary', { searches, count: reads })}
       </summary>
       <ol className="mt-1.5 space-y-2 border-l-2 border-border pl-3">
         {steps.map((s) => (

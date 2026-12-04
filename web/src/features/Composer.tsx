@@ -1,19 +1,22 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Globe, SendHorizontal, SlidersHorizontal, Square } from 'lucide-react'
+import { ArrowUp, Globe, SlidersHorizontal, Square } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../ui/components/button'
-import { Tooltip } from '../ui/components/tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from '../ui/components/dropdown-menu'
 import { cn } from '../ui/lib/cn'
 
 /**
  * The message box, in Kutup Chat's shape: a rounded field that grows with the
- * text and a round send button. Enter sends, Shift+Enter starts a new line.
- * While a reply streams the button becomes Stop.
+ * text and a round send button. While a reply streams the button becomes Stop.
+ *
+ * Keys: with a keyboard, Enter sends and Shift+Enter starts a new line. On a
+ * touch screen there is no Shift: Enter starts a new line and the button sends,
+ * and the field does not take the focus on its own (that would open the
+ * on-screen keyboard over the chat).
  *
  * Tools work as in Claude / Open WebUI: a tools button opens a menu of
- * switches, and every tool that is on shows as an icon chip above the field
- * (clicking it turns the tool off).
+ * switches. The button shows what is on (the globe for web search), so the
+ * field never moves when a tool is switched.
  */
 export function Composer({
   generating,
@@ -28,6 +31,7 @@ export function Composer({
   web?: { on: boolean; toggle: () => void }
 }) {
   const { t } = useTranslation()
+  const [touch] = useState(isTouch)
   const [text, setText] = useState('')
   const ref = useRef<HTMLTextAreaElement>(null)
   const trimmed = text.trim()
@@ -43,33 +47,20 @@ export function Composer({
     if (!trimmed || generating) return
     onSend(trimmed)
     setText('')
-    ref.current?.focus()
+    // keep the on-screen keyboard closed after sending: the reply is what to read now
+    if (touch) ref.current?.blur()
+    else ref.current?.focus()
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === 'Enter' && !e.shiftKey && !touch && !e.nativeEvent.isComposing) {
       e.preventDefault()
       submit()
     }
   }
 
   return (
-    <div className="space-y-2">
-      {web?.on ? (
-        <div className="flex flex-wrap gap-1.5 pl-12">
-          <Tooltip label={t('tools.webTurnOff')}>
-            <button
-              type="button"
-              onClick={web.toggle}
-              aria-label={t('tools.webTurnOff')}
-              className="inline-flex size-7 items-center justify-center rounded-full border border-primary/40 bg-accent text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Globe className="size-4" aria-hidden />
-            </button>
-          </Tooltip>
-        </div>
-      ) : null}
-
+    <div>
       <div className="flex items-end gap-1.5">
         {web ? (
           <DropdownMenu>
@@ -78,10 +69,13 @@ export function Composer({
                 type="button"
                 size="icon"
                 variant="ghost"
-                className={cn('size-10 shrink-0 rounded-full', web.on ? 'text-primary' : 'text-muted-foreground')}
-                aria-label={t('tools.menu')}
+                className={cn(
+                  'size-10 shrink-0 rounded-full',
+                  web.on ? 'bg-accent text-primary hover:bg-primary/10' : 'text-muted-foreground',
+                )}
+                aria-label={`${t('tools.menu')}: ${web.on ? t('tools.webOn') : t('tools.webOff')}`}
               >
-                <SlidersHorizontal />
+                {web.on ? <Globe /> : <SlidersHorizontal />}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="start" className="w-72">
@@ -107,7 +101,8 @@ export function Composer({
             placeholder={web?.on ? t('composer.placeholderWeb') : t('composer.placeholder')}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
-            autoFocus
+            autoFocus={!touch}
+            enterKeyHint={touch ? 'enter' : 'send'}
             className={cn(
               'block max-h-60 min-h-10 w-full resize-none rounded-[1.25rem] border border-input bg-background px-4 py-2.5',
               'text-base leading-5 placeholder:text-muted-foreground md:text-sm',
@@ -135,12 +130,17 @@ export function Composer({
             disabled={!trimmed}
             aria-label={t('composer.send')}
           >
-            <SendHorizontal />
+            <ArrowUp />
           </Button>
         )}
       </div>
     </div>
   )
+}
+
+/** A touch screen without a mouse: phones and tablets (no Shift key, an on-screen keyboard). */
+function isTouch(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia?.('(hover: none) and (pointer: coarse)').matches === true
 }
 
 /** One row in the tools menu: icon, label, description and an on/off switch. */

@@ -237,3 +237,21 @@
 .prose .callout-failure, .prose .callout-danger, .prose .callout-bug { --callout: #ef4444; }
 .prose .callout-example { --callout: #8b5cf6; }
 .prose .callout-quote { --callout: #9ca3af; }
+
+/* Tables (ChatMarkdown wraps each one): scroll sideways when wider than the reply, with cells
+   wide enough to read on a phone instead of a word per line. */
+.prose .table-scroll {
+  margin: 1.25em 0;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.prose .table-scroll > table {
+  margin: 0;
+  min-width: 100%;
+}
+.prose .table-scroll :is(th, td) {
+  min-width: 6.5rem;
+}
+.prose .table-scroll :is(th, td):first-child {
+  min-width: 5rem;
+}

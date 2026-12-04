@@ -143,13 +143,14 @@ function ConversationRow({ conversation: c, selected }: { conversation: Conversa
             <span
               className={cn(
                 'shrink-0 text-xs text-muted-foreground group-focus-within/row:invisible group-hover/row:invisible',
-                menuOpen && 'invisible',
+                '[@media(hover:none)]:visible',
+                menuOpen && '[@media(hover:hover)]:invisible',
               )}
             >
               {rowTime(c.updated_at)}
             </span>
           </span>
-          <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">{c.model}</span>
+          <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground [@media(hover:none)]:pr-9">{c.model}</span>
         </span>
       </Link>
 
@@ -162,7 +163,8 @@ function ConversationRow({ conversation: c, selected }: { conversation: Conversa
             className={cn(
               'absolute right-2 top-2 size-8 opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100',
               menuOpen && 'opacity-100',
-              '[@media(hover:none)]:opacity-100',
+              // touch screens have no hover: always shown, on the second line so the time stays readable
+              '[@media(hover:none)]:bottom-2 [@media(hover:none)]:top-auto [@media(hover:none)]:opacity-100',
             )}
           >
             <MoreHorizontal />
