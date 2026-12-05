@@ -402,7 +402,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
             (HuggingChat); the messages leave room for it at the bottom. */}
         <div
           ref={composerBox}
-          className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-60% to-transparent px-2.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] pt-5 md:px-4 md:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-60% to-transparent px-2.5 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-5 md:px-4 md:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
         >
           <div className="pointer-events-auto mx-auto max-w-3xl">
               <Composer

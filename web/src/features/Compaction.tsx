@@ -51,7 +51,7 @@ export function ContextMeter({ info, onCompact }: { info: ContextInfo; onCompact
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex h-5 shrink-0 items-center gap-1 rounded-sm px-0.5 font-mono text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex h-7 min-w-7 shrink-0 items-center justify-center gap-1 rounded-md px-1 font-mono text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={label}
         >
           <svg viewBox="0 0 18 18" className="size-3.5 -rotate-90" aria-hidden>
@@ -62,7 +62,7 @@ export function ContextMeter({ info, onCompact }: { info: ContextInfo; onCompact
           <span>{Math.round(ratio * 100)}%</span>
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[22rem] max-w-[calc(100vw-2rem)]">
+      <PopoverContent align="end" className="w-[22rem] max-w-[calc(100vw-2rem)]">
         <ContextDetails
           info={info}
           onCompact={

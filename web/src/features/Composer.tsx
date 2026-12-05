@@ -6,13 +6,11 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigg
 import { cn } from '../ui/lib/cn'
 
 /**
- * The message box, as in HuggingChat: one rounded card with the field, which
- * grows with the text, the tools and a round send button; under the card a
- * quiet line with the caller's controls (the model and the context meter) and
- * a caveat on wide screens. That line lifts the card off the screen's bottom
- * edge; on a touch screen it steps aside while the field has the focus (the
- * on-screen keyboard is up), so the card sits right on the keyboard. While a
- * reply streams the send button becomes Stop.
+ * The message box: one rounded card with the field, which grows with the
+ * text, and under it a row with the tools on the left and, on the right, the
+ * caller's controls (the model and the context meter) next to a round send
+ * button, where Claude and ChatGPT put the model. Wide screens get a quiet
+ * caveat under the card. While a reply streams the send button becomes Stop.
  *
  * Keys: with a keyboard, Enter sends and Shift+Enter starts a new line. On a
  * touch screen there is no Shift: Enter starts a new line and the button sends,
@@ -35,13 +33,12 @@ export function Composer({
   onStop: () => void
   /** Web search toggle; absent when the server has no web tools. */
   web?: { on: boolean; toggle: () => void }
-  /** The line under the card: the model picker, the context meter. */
+  /** Next to the send button: the model picker, the context meter. */
   controls?: React.ReactNode
 }) {
   const { t } = useTranslation()
   const [touch] = useState(isTouch)
   const [text, setText] = useState('')
-  const [focused, setFocused] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
   const trimmed = text.trim()
 
@@ -116,8 +113,6 @@ export function Composer({
             placeholder={web?.on ? t('composer.placeholderWeb') : t('composer.placeholder')}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
-            onFocus={() => setFocused(true)}
-            onBlur={() => setFocused(false)}
             autoFocus={!touch}
             enterKeyHint={touch ? 'enter' : 'send'}
             className={cn(
@@ -128,7 +123,7 @@ export function Composer({
         </label>
         <div className="flex h-11 items-center gap-0.5 px-1.5 pb-1.5">
           {tools}
-          <div className="flex-1" />
+          <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5 pl-1">{controls}</div>
           {generating ? (
             <Button
               type="button"
@@ -154,15 +149,7 @@ export function Composer({
           )}
         </div>
       </div>
-      <div
-        className={cn(
-          'mt-1 flex h-7 min-w-0 items-center gap-0.5 px-1 text-xs text-muted-foreground',
-          touch && focused && 'hidden',
-        )}
-      >
-        {controls}
-        <span className="ml-auto hidden truncate pl-3 md:inline">{t('composer.caveat')}</span>
-      </div>
+      <p className="mt-1.5 hidden truncate px-1 text-center text-xs text-muted-foreground md:block">{t('composer.caveat')}</p>
     </div>
   )
 }
