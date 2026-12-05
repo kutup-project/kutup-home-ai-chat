@@ -3,12 +3,11 @@ import { Hourglass, AlertCircle, Check, Copy, Pencil, RotateCcw, Square } from '
 import { useTranslation } from 'react-i18next'
 import { locale } from '../i18n'
 import { ChatMarkdown } from '../markdown/ChatMarkdown'
-import { ToolSteps, type LiveStep } from './ToolSteps'
+import { Activity, type LiveStep } from './ToolSteps'
 import type { Message } from '../types'
 import { Button } from '../ui/components/button'
 import { Textarea } from '../ui/components/textarea'
 import { Tooltip } from '../ui/components/tooltip'
-import { cn } from '../ui/lib/cn'
 
 function time(ts: number) {
   return new Date(ts * 1000).toLocaleTimeString(locale(), { hour: '2-digit', minute: '2-digit' })
@@ -111,8 +110,7 @@ export function AssistantMessage({
 
   return (
     <div className="group/msg min-w-0">
-      {m.reasoning ? <Thinking text={m.reasoning} /> : null}
-      {m.tools?.length ? <ToolSteps steps={m.tools} /> : null}
+      <Activity reasoning={m.reasoning} steps={m.tools ?? []} />
       {m.content ? <ChatMarkdown source={m.content} /> : null}
       {m.status === 'stopped' ? (
         <p className="mt-2 inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
@@ -168,8 +166,9 @@ export function StreamingMessage({
   if (queued !== undefined && !content && !reasoning && steps.length === 0) {
     return (
       <div className="min-w-0" aria-busy="true" aria-live="polite">
-        <p className="inline-flex items-center gap-2 rounded-md bg-muted px-3 py-1.5 text-sm text-muted-foreground">
-          <Hourglass className="size-4 animate-pulse motion-reduce:animate-none" aria-hidden />
+        {/* the same one-line row as the work that follows, so nothing moves when it starts */}
+        <p className="mb-2 flex h-7 items-center gap-1.5 px-1.5 text-xs font-medium text-muted-foreground">
+          <Hourglass className="size-3.5 shrink-0 animate-pulse motion-reduce:animate-none" aria-hidden />
           {queued ? t('message.queuedAt', { position: queued }) : t('message.queued')}
         </p>
       </div>
@@ -177,41 +176,8 @@ export function StreamingMessage({
   }
   return (
     <div className="min-w-0" aria-busy="true" aria-live="polite">
-      {reasoning ? <Thinking text={reasoning} live={!content && steps.length === 0} /> : null}
-      <ToolSteps steps={steps} live />
-      {content ? (
-        <ChatMarkdown source={content} streaming />
-      ) : !reasoning && steps.length === 0 ? (
-        <p className="flex gap-1 py-2" aria-label={t('message.waiting')}>
-          {[0, 1, 2].map((i) => (
-            <span
-              key={i}
-              className="size-1.5 animate-pulse rounded-full bg-muted-foreground motion-reduce:animate-none"
-              style={{ animationDelay: `${i * 150}ms` }}
-            />
-          ))}
-        </p>
-      ) : null}
+      <Activity reasoning={reasoning} steps={steps} live answering={content.length > 0} />
+      {content ? <ChatMarkdown source={content} streaming /> : null}
     </div>
-  )
-}
-
-/** The model's reasoning, collapsed once the answer starts. */
-function Thinking({ text, live = false }: { text: string; live?: boolean }) {
-  const { t } = useTranslation()
-  return (
-    <details className="group/think mb-2 text-sm" open={live}>
-      <summary
-        className={cn(
-          'w-fit cursor-pointer select-none rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-muted',
-          live && 'animate-pulse motion-reduce:animate-none',
-        )}
-      >
-        {live ? t('message.thinking') : t('message.thoughts')}
-      </summary>
-      <div className="mt-1.5 max-h-80 overflow-y-auto whitespace-pre-wrap border-l-2 border-border pl-3 text-xs leading-relaxed text-muted-foreground">
-        {text}
-      </div>
-    </details>
   )
 }

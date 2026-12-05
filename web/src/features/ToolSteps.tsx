@@ -1,4 +1,5 @@
-import { Check, CircleAlert, FileImage, FileText, Globe, Loader2, Search } from 'lucide-react'
+import { Brain, Check, ChevronRight, CircleAlert, FileImage, FileText, Globe, Loader2, Search, Wrench } from 'lucide-react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ToolStep } from '../types'
 import { cn } from '../ui/lib/cn'
@@ -20,66 +21,135 @@ function hostOf(url: string): string {
   }
 }
 
+const READS = new Set(['web_fetch', 'pdf_pages'])
+
+/** What a step does, in words: "Searching the web for …", "Read example.com". */
+function stepText(s: LiveStep, t: (k: string, o?: Record<string, unknown>) => string): string {
+  if (s.name === 'web_search') return t(s.pending ? 'tools.searching' : 'tools.searched', { query: s.input })
+  if (s.name === 'web_fetch') return t(s.pending ? 'tools.reading' : 'tools.read', { host: hostOf(s.input) })
+  if (s.name === 'pdf_pages') return t(s.pending ? 'tools.viewing' : 'tools.viewed', { host: hostOf(s.input.split(' ')[0]) })
+  return t(s.pending ? 'tools.using' : 'tools.used', { name: s.name })
+}
+
 /**
- * The searches and page reads behind a reply: one line per step, with the
- * sources of each step under it. Open while running, collapsed afterwards.
+ * What happened before the answer, in one line that never changes height:
+ * while the model works, a spinner and what it is doing now (thinking, the
+ * search or page in progress); afterwards a summary ("Thought process · 2
+ * searches · 3 pages read"). The reasoning and the steps open only when the
+ * reader asks, so nothing opens and closes by itself and pushes the answer
+ * around (as HuggingChat does).
  */
-export function ToolSteps({ steps, live = false }: { steps: LiveStep[]; live?: boolean }) {
+export function Activity({
+  reasoning,
+  steps,
+  live = false,
+  answering = false,
+}: {
+  reasoning?: string | null
+  steps: LiveStep[]
+  /** The reply is still streaming. */
+  live?: boolean
+  /** The answer text has started (the work before it is done). */
+  answering?: boolean
+}) {
   const { t } = useTranslation()
-  if (steps.length === 0) return null
+  const [open, setOpen] = useState(false)
+  const hasDetails = Boolean(reasoning) || steps.length > 0
+  const busy = live && !answering
+  if (!busy && !hasDetails) return null
+
   const searches = steps.filter((s) => s.name === 'web_search').length
-  const reads = steps.filter((s) => s.name === 'web_fetch' || s.name === 'pdf_pages').length
-  const running = steps.some((s) => s.pending)
+  const reads = steps.filter((s) => READS.has(s.name)).length
+  const others = steps.length - searches - reads
+  const pending = [...steps].reverse().find((s) => s.pending)
+
+  let label: string
+  if (busy) {
+    label = pending ? stepText(pending, t) : reasoning || steps.length > 0 ? t('message.thinking') : t('message.waiting')
+  } else {
+    label = [
+      reasoning ? t('message.thoughts') : null,
+      searches ? t('tools.searchCount', { count: searches }) : null,
+      reads ? t('tools.readCount', { count: reads }) : null,
+      others ? t('tools.otherCount', { count: others }) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  const Icon = busy ? Loader2 : searches || reads ? Globe : others ? Wrench : Brain
 
   return (
-    <details className="group/tools mb-2 text-sm" open={live}>
-      <summary className="flex w-fit cursor-pointer select-none items-center gap-1.5 rounded-md px-1.5 py-0.5 text-xs font-medium text-muted-foreground hover:bg-muted">
-        {running ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Globe className="size-3.5" aria-hidden />}
-        {t('tools.summary', { searches, count: reads })}
-      </summary>
-      <ol className="mt-1.5 space-y-2 border-l-2 border-border pl-3">
-        {steps.map((s) => (
-          <li key={s.id} className="space-y-1">
-            <div className="flex items-start gap-2 text-xs">
-              <StepIcon step={s} />
-              <span className="min-w-0 flex-1">
-                <span className="text-foreground">
-                  {s.name === 'web_search'
-                    ? t(s.pending ? 'tools.searching' : 'tools.searched', { query: s.input })
-                    : s.name === 'web_fetch'
-                      ? t(s.pending ? 'tools.reading' : 'tools.read', { host: hostOf(s.input) })
-                      : s.name === 'pdf_pages'
-                        ? t(s.pending ? 'tools.viewing' : 'tools.viewed', { host: hostOf(s.input.split(' ')[0]) })
-                        : s.name}
-                </span>
-                {!s.pending ? (
-                  <span className={cn('ml-1.5', s.ok ? 'text-muted-foreground' : 'text-destructive')}>
-                    · {s.ok ? stepSummary(s, t) : s.summary}
-                  </span>
-                ) : null}
-              </span>
+    <div className="mb-2 text-sm">
+      <button
+        type="button"
+        disabled={!hasDetails}
+        aria-expanded={hasDetails ? open : undefined}
+        aria-busy={busy || undefined}
+        title={hasDetails ? t('tools.details') : undefined}
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          'flex h-7 max-w-full items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground outline-none',
+          'enabled:hover:bg-muted enabled:hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+        )}
+      >
+        <Icon className={cn('size-3.5 shrink-0', busy && 'animate-spin motion-reduce:animate-none')} aria-hidden />
+        <span className={cn('truncate', busy && 'animate-pulse motion-reduce:animate-none')}>{label}</span>
+        {hasDetails ? (
+          <ChevronRight className={cn('size-3.5 shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
+        ) : null}
+      </button>
+      {open ? (
+        <div className="mt-1.5 space-y-3 border-l-2 border-border pl-3">
+          {reasoning ? (
+            <div className="max-h-80 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+              {reasoning}
             </div>
-            {!s.pending && s.ok && s.sources?.length ? (
-              <ul className="ml-5 flex flex-wrap gap-1.5">
-                {s.sources.slice(0, s.name === 'web_search' ? 6 : 1).map((src) => (
-                  <li key={src.url} className="max-w-full">
-                    <a
-                      href={src.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={src.title}
-                      className="flex max-w-[16rem] items-center gap-1 truncate rounded-full border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground hover:border-primary hover:text-foreground"
-                    >
-                      <span className="truncate">{hostOf(src.url)}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            ) : null}
-          </li>
-        ))}
-      </ol>
-    </details>
+          ) : null}
+          {steps.length ? <StepList steps={steps} /> : null}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** One line per step, with the sources of each step under it. */
+function StepList({ steps }: { steps: LiveStep[] }) {
+  const { t } = useTranslation()
+  return (
+    <ol className="space-y-2">
+      {steps.map((s) => (
+        <li key={s.id} className="space-y-1">
+          <div className="flex items-start gap-2 text-xs">
+            <StepIcon step={s} />
+            <span className="min-w-0 flex-1">
+              <span className="text-foreground">{stepText(s, t)}</span>
+              {!s.pending ? (
+                <span className={cn('ml-1.5', s.ok ? 'text-muted-foreground' : 'text-destructive')}>
+                  · {s.ok ? stepSummary(s, t) : s.summary}
+                </span>
+              ) : null}
+            </span>
+          </div>
+          {!s.pending && s.ok && s.sources?.length ? (
+            <ul className="ml-5 flex flex-wrap gap-1.5">
+              {s.sources.slice(0, s.name === 'web_search' ? 6 : 1).map((src) => (
+                <li key={src.url} className="max-w-full">
+                  <a
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={src.title}
+                    className="flex max-w-[16rem] items-center gap-1 truncate rounded-full border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground hover:border-primary hover:text-foreground"
+                  >
+                    <span className="truncate">{hostOf(src.url)}</span>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </li>
+      ))}
+    </ol>
   )
 }
 
