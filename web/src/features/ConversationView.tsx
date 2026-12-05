@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Archive, ArrowDown, ArrowLeft, Download, MoreVertical, ScrollText, Sparkles } from 'lucide-react'
+import { Archive, ArrowDown, ChevronDown, Download, Menu, ScrollText, Sparkles, SquarePen } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useConversations, useSession } from '../App'
@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { Textarea } from '../ui/components/textarea'
 import { cn } from '../ui/lib/cn'
 import { Composer } from './Composer'
+import { useShellNav } from '../ui/components/app-shell'
 import { useUsage } from './Usage'
 import { AssistantMessage, StreamingMessage, UserBubble } from './MessageBubble'
 import { CompactDialog, CompactingNotice, CompactionDivider, ContextMeter } from './Compaction'
@@ -64,6 +65,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
   const { upsert } = useConversations()
   const usage = useUsage()
   const navigate = useNavigate()
+  const { openNavigation } = useShellNav()
   const [conv, setConv] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [draft, setDraft] = useState<Draft | null>(null)
@@ -262,71 +264,54 @@ export function ConversationView({ conversationId }: { conversationId: string | 
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Conversation bar, as Kutup Chat's: back (phones), the title with the model and the
-          context meter under it (so the title keeps the width), then the chat's menu. */}
-      <div className="flex h-14 shrink-0 items-center gap-1 border-b border-border px-1.5 md:gap-2 md:px-4">
-        <Button asChild variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label={t('thread.back')}>
-          <Link to="/">
-            <ArrowLeft />
-          </Link>
-        </Button>
-        <div className="flex min-w-0 flex-1 flex-col justify-center pl-1 lg:pl-0">
-          <h1 className="flex min-w-0 items-center gap-1.5 font-display text-[0.95rem] font-semibold leading-5">
-            {conv ? null : <Sparkles className="size-4 shrink-0 text-primary" aria-hidden />}
-            <span className="truncate">{conv?.title ?? t('thread.newChat')}</span>
-          </h1>
-          <div className="flex h-5 min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            <Select value={model} onValueChange={(v) => void changeModel(v)} disabled={generating}>
-              <SelectTrigger
-                className={cn(
-                  'h-5 w-auto min-w-0 justify-start gap-0.5 rounded-sm border-0 bg-transparent px-0.5 py-0 font-mono text-xs text-muted-foreground',
-                  'hover:text-foreground focus:ring-offset-0 [&>svg]:size-3.5',
-                )}
-                aria-label={t('thread.model')}
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent align="start">
-                {modelOptions.map((m) => (
-                  <SelectItem key={m} value={m} className="font-mono text-xs">
-                    {m}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {context ? (
-              <>
-                <span aria-hidden>·</span>
-                <ContextMeter info={context} onCompact={!generating && messages.length >= 4 ? () => setCompactOpen(true) : undefined} />
-              </>
-            ) : null}
+      {/* The bar, as in HuggingChat on phones: a floating rounded bar with the sheet (the
+          list), the title and New chat. The title opens the chat's menu. From lg it is a
+          plain bar over the chat (the list and New chat are on the left). */}
+      <div className="shrink-0 px-2.5 pt-[max(0.5rem,env(safe-area-inset-top))] lg:px-0 lg:pt-0">
+        <div className="flex h-12 items-center gap-1 rounded-2xl border border-border bg-muted/50 px-1 lg:h-14 lg:rounded-none lg:border-0 lg:border-b lg:bg-transparent lg:px-4">
+          <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label={t('shell.openNavigation')} onClick={openNavigation}>
+            <Menu />
+          </Button>
+          <div className="flex min-w-0 flex-1 justify-center lg:justify-start">
+            {conv ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="flex h-9 min-w-0 items-center gap-1 rounded-lg px-2 font-display text-[0.95rem] font-semibold outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring lg:-ml-2"
+                    aria-label={`${conv.title}: ${t('thread.options')}`}
+                  >
+                    <span className="truncate">{conv.title}</span>
+                    <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="center">
+                  <DropdownMenuItem onSelect={() => setPromptOpen(true)}>
+                    <ScrollText />
+                    {t('thread.systemPrompt')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={generating || messages.length < 4} onSelect={() => setCompactOpen(true)}>
+                    <Archive />
+                    {t('compaction.menu')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <a href={api.exportUrl(conv.id)} download>
+                      <Download />
+                      {t('thread.export')}
+                    </a>
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <h1 className="truncate px-2 font-display text-[0.95rem] font-semibold">{t('thread.newChat')}</h1>
+            )}
           </div>
+          <Button asChild variant="ghost" size="icon" className="shrink-0 lg:hidden">
+            <Link to="/?new=1" aria-label={t('nav.newChat')}>
+              <SquarePen />
+            </Link>
+          </Button>
         </div>
-        {conv ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon" aria-label={t('thread.options')}>
-                <MoreVertical />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setPromptOpen(true)}>
-                <ScrollText />
-                {t('thread.systemPrompt')}
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={generating || messages.length < 4} onSelect={() => setCompactOpen(true)}>
-                <Archive />
-                {t('compaction.menu')}
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <a href={api.exportUrl(conv.id)} download>
-                  <Download />
-                  {t('thread.export')}
-                </a>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -334,10 +319,9 @@ export function ConversationView({ conversationId }: { conversationId: string | 
           <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
             {loading ? <p className="text-center text-sm text-muted-foreground">{t('common.loading')}</p> : null}
             {!loading && messages.length === 0 && !draft ? (
-              <div className="mt-[16vh] flex flex-col items-center gap-2 text-center">
-                <Sparkles className="size-9 text-primary" aria-hidden />
-                <p className="font-display text-xl font-semibold">{t('thread.emptyTitle')}</p>
-                <p className="font-mono text-xs text-muted-foreground">{model}</p>
+              <div className="mt-[22vh] flex flex-col items-center gap-3 text-center">
+                <Sparkles className="size-8 text-muted-foreground" aria-hidden />
+                <p className="font-display text-2xl font-semibold md:text-3xl">{t('thread.emptyTitle')}</p>
               </div>
             ) : null}
             {messages.map((m, i) => {
@@ -392,13 +376,38 @@ export function ConversationView({ conversationId }: { conversationId: string | 
         </Button>
       </div>
 
-      <div className="shrink-0 border-t border-border px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 md:px-3 md:pb-[max(0.75rem,env(safe-area-inset-bottom))] md:pt-3">
+      <div className="shrink-0 px-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1 md:px-4 md:pb-[max(1rem,env(safe-area-inset-bottom))]">
         <div className="mx-auto max-w-3xl">
           <Composer
             generating={generating}
             onSend={(c) => void send(c)}
             onStop={stop}
             web={me.tools ? { on: web, toggle: toggleWeb } : undefined}
+            controls={
+              <>
+                <Select value={model} onValueChange={(v) => void changeModel(v)} disabled={generating}>
+                  <SelectTrigger
+                    className={cn(
+                      'h-8 w-auto min-w-0 justify-start gap-1 rounded-full border-0 bg-transparent px-2.5 py-0 font-mono text-xs text-muted-foreground',
+                      'hover:bg-background hover:text-foreground focus:ring-offset-0 [&>span]:truncate [&>svg]:size-3.5',
+                    )}
+                    aria-label={t('thread.model')}
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent align="start">
+                    {modelOptions.map((m) => (
+                      <SelectItem key={m} value={m} className="font-mono text-xs">
+                        {m}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {context ? (
+                  <ContextMeter info={context} onCompact={!generating && messages.length >= 4 ? () => setCompactOpen(true) : undefined} />
+                ) : null}
+              </>
+            }
           />
         </div>
       </div>

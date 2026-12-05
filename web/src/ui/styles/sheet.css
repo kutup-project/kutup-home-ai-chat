@@ -1,0 +1,22 @@
+/* The navigation sheet (app-shell.tsx) slides in from the left over a fading
+   backdrop; Radix waits for the closing animation before it unmounts. */
+@keyframes sheet-fade-in {
+  from { opacity: 0; }
+}
+@keyframes sheet-fade-out {
+  to { opacity: 0; }
+}
+@keyframes sheet-slide-in {
+  from { transform: translateX(-100%); }
+}
+@keyframes sheet-slide-out {
+  to { transform: translateX(-100%); }
+}
+.sheet-overlay[data-state='open'] { animation: sheet-fade-in 200ms ease-out; }
+.sheet-overlay[data-state='closed'] { animation: sheet-fade-out 160ms ease-in; }
+.sheet-panel[data-state='open'] { animation: sheet-slide-in 220ms cubic-bezier(0.32, 0.72, 0, 1); }
+.sheet-panel[data-state='closed'] { animation: sheet-slide-out 160ms ease-in; }
+@media (prefers-reduced-motion: reduce) {
+  .sheet-overlay[data-state],
+  .sheet-panel[data-state] { animation: none; }
+}

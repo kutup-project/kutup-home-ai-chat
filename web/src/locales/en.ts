@@ -28,7 +28,8 @@ export const en = {
     openNavigation: 'Open navigation',
     signOut: 'Sign out',
   },
-  theme: { light: 'Light theme', dark: 'Dark theme', system: 'Match system theme' },
+  theme: { light: 'Light theme', dark: 'Dark theme', black: 'Darker theme (near black)', system: 'Match system theme',
+    name: { light: 'Light', dark: 'Dark', black: 'Darker', system: 'System' } },
   editor: {
     code: { copy: 'Copy code', copied: 'Copied' },
     callout: {
@@ -217,7 +218,7 @@ export const en = {
     signedInAs: 'Signed in as {{name}}.',
     signedInAsAdmin: 'Signed in as {{name}} (admin).',
     appearance: 'Appearance',
-    appearanceDescription: 'Light, dark, or follow this device.',
+    appearanceDescription: 'Light, dark, darker (near black), or follow this device.',
     language: 'Language',
     languageDescription: 'English or Turkish, remembered on this device.',
     passphrase: 'Passphrase',

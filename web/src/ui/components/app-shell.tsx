@@ -1,6 +1,6 @@
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { Menu, X } from 'lucide-react'
-import { useEffect, useState, type DragEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { NavLink, useLocation } from 'react-router-dom'
 import { cn } from '../lib/cn'
@@ -20,10 +20,12 @@ import { Spine } from './spine'
  * account-wide controls on the right: the app switcher, then the user menu,
  * where Google and Microsoft put them.
  *
- * Below `md` the sidebar becomes a slide-in sheet opened from the header;
- * it closes itself on navigation. A page that brings its own bar (an open
- * chat, with back and title) can take the whole phone screen: `phoneHeader`
- * false hides the header below `md`.
+ * Below `md` (or `lg`, see `compactBelow`) the sidebar becomes a slide-in
+ * sheet opened from the header; it closes itself on navigation. A page that
+ * brings its own bar can take the whole screen there: `phoneHeader` false
+ * hides the header, and the page opens the sheet through `useShellNav`.
+ * `sheetBody` adds the app's own content to the sheet (Chat's conversation
+ * list, which has no pane of its own on a narrow screen).
  */
 export interface AppShellProps {
   /** The app's short name next to the logo: "Drive", "Chat", "Account". */
@@ -40,7 +42,23 @@ export interface AppShellProps {
   banner?: ReactNode
   /** Show the header on phones too (default). False: the page has its own bar there. */
   phoneHeader?: boolean
+  /** Where the sidebar becomes a sheet: below `md` (default) or below `lg`. */
+  compactBelow?: 'md' | 'lg'
+  /** More content in the sheet, under the navigation; it takes the remaining height. */
+  sheetBody?: ReactNode
   children: ReactNode
+}
+
+/** Opens and closes the navigation sheet from a page's own bar. Outside a shell: no-ops. */
+export interface ShellNav {
+  openNavigation: () => void
+  closeNavigation: () => void
+}
+
+const ShellNavContext = createContext<ShellNav>({ openNavigation: () => {}, closeNavigation: () => {} })
+
+export function useShellNav(): ShellNav {
+  return useContext(ShellNavContext)
 }
 
 function SidebarContent({
@@ -48,7 +66,8 @@ function SidebarContent({
   primaryAction,
   nav,
   sidebarFooter,
-}: Pick<AppShellProps, 'appName' | 'primaryAction' | 'nav' | 'sidebarFooter'>) {
+  extra,
+}: Pick<AppShellProps, 'appName' | 'primaryAction' | 'nav' | 'sidebarFooter'> & { extra?: ReactNode }) {
   const { t } = useTranslation()
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -56,9 +75,13 @@ function SidebarContent({
         <BrandLockup app={appName} />
       </div>
       {primaryAction ? <div className="px-3 pb-3 pt-1">{primaryAction}</div> : null}
-      <nav aria-label={t('shell.navigation')} className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+      <nav
+        aria-label={t('shell.navigation')}
+        className={cn('px-2 py-1', extra ? 'shrink-0' : 'min-h-0 flex-1 overflow-y-auto')}
+      >
         <ul className="space-y-0.5">{nav}</ul>
       </nav>
+      {extra ? <div className="mt-1 flex min-h-0 flex-1 flex-col border-t border-chrome-border">{extra}</div> : null}
       {sidebarFooter ? (
         <div className="shrink-0 border-t border-chrome-border px-3 py-3">{sidebarFooter}</div>
       ) : null}
@@ -70,70 +93,91 @@ export function AppShell(props: AppShellProps) {
   const { t } = useTranslation()
   const [sheetOpen, setSheetOpen] = useState(false)
   const location = useLocation()
+  const lg = props.compactBelow === 'lg'
+  const nav = useMemo<ShellNav>(
+    () => ({ openNavigation: () => setSheetOpen(true), closeNavigation: () => setSheetOpen(false) }),
+    [],
+  )
 
   useEffect(() => {
     setSheetOpen(false)
   }, [location.pathname])
 
   return (
-    <div className="flex min-h-svh bg-background">
-      <aside className="sticky top-0 hidden h-svh w-64 shrink-0 border-r border-chrome-border bg-chrome text-chrome-foreground md:block">
-        <SidebarContent {...props} />
-      </aside>
-
-      <DialogPrimitive.Root open={sheetOpen} onOpenChange={setSheetOpen}>
-        <DialogPrimitive.Portal>
-          <DialogPrimitive.Overlay className="fixed inset-0 z-40 bg-foreground/40 md:hidden" />
-          <DialogPrimitive.Content
-            className="fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] bg-chrome text-chrome-foreground shadow-lg focus:outline-none md:hidden"
-          >
-            <DialogPrimitive.Title className="sr-only">{t('shell.navigation')}</DialogPrimitive.Title>
-            <DialogPrimitive.Description className="sr-only">
-              {t('shell.navigationDescription')}
-            </DialogPrimitive.Description>
-            <SidebarContent {...props} />
-            <DialogPrimitive.Close asChild>
-              <Button
-                variant="chrome"
-                size="icon"
-                className="absolute right-2 top-2.5"
-                aria-label={t('common.close')}
-              >
-                <X />
-              </Button>
-            </DialogPrimitive.Close>
-          </DialogPrimitive.Content>
-        </DialogPrimitive.Portal>
-      </DialogPrimitive.Root>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header
+    <ShellNavContext.Provider value={nav}>
+      <div className="flex min-h-svh bg-background">
+        <aside
           className={cn(
-            'sticky top-0 z-30 h-14 shrink-0 items-center gap-2 border-b border-border bg-background/95 px-3 backdrop-blur-sm md:flex md:px-6',
-            props.phoneHeader === false ? 'hidden' : 'flex',
+            'sticky top-0 hidden h-svh w-64 shrink-0 border-r border-chrome-border bg-chrome text-chrome-foreground',
+            lg ? 'lg:block' : 'md:block',
           )}
         >
-          <Button
-            variant="ghost"
-            size="icon"
-            className="md:hidden"
-            aria-label={t('shell.openNavigation')}
-            onClick={() => setSheetOpen(true)}
+          <SidebarContent {...props} />
+        </aside>
+
+        <DialogPrimitive.Root open={sheetOpen} onOpenChange={setSheetOpen}>
+          <DialogPrimitive.Portal>
+            <DialogPrimitive.Overlay
+              className={cn(
+                'sheet-overlay fixed inset-0 z-40 bg-black/40',
+                lg ? 'lg:hidden' : 'md:hidden',
+              )}
+            />
+            <DialogPrimitive.Content
+              className={cn(
+                'sheet-panel fixed inset-y-0 left-0 z-50 w-[85vw] max-w-80 rounded-r-2xl bg-chrome pt-[env(safe-area-inset-top)] text-chrome-foreground shadow-xl focus:outline-none',
+                lg ? 'lg:hidden' : 'md:hidden',
+              )}
+            >
+              <DialogPrimitive.Title className="sr-only">{t('shell.navigation')}</DialogPrimitive.Title>
+              <DialogPrimitive.Description className="sr-only">
+                {t('shell.navigationDescription')}
+              </DialogPrimitive.Description>
+              <SidebarContent {...props} extra={props.sheetBody} />
+              <DialogPrimitive.Close asChild>
+                <Button
+                  variant="chrome"
+                  size="icon"
+                  className="absolute right-2 top-[calc(0.625rem+env(safe-area-inset-top))]"
+                  aria-label={t('common.close')}
+                >
+                  <X />
+                </Button>
+              </DialogPrimitive.Close>
+            </DialogPrimitive.Content>
+          </DialogPrimitive.Portal>
+        </DialogPrimitive.Root>
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header
+            className={cn(
+              'sticky top-0 z-30 h-14 shrink-0 items-center gap-2 border-b border-border bg-background/95 px-3 backdrop-blur-sm',
+              lg ? 'lg:flex lg:px-6' : 'md:flex md:px-6',
+              props.phoneHeader === false ? 'hidden' : 'flex',
+            )}
           >
-            <Menu />
-          </Button>
-          <div className="min-w-0 flex-1">{props.headerStart}</div>
-          <div className="flex shrink-0 items-center gap-1">
-            {props.switcher}
-            {props.headerEnd}
-          </div>
-        </header>
-        {props.banner}
-        <main className={cn('min-w-0 flex-1', !props.flush && 'px-4 py-6 md:px-8 md:py-8')}>
-          {props.children}
-        </main>
+            <Button
+              variant="ghost"
+              size="icon"
+              className={lg ? 'lg:hidden' : 'md:hidden'}
+              aria-label={t('shell.openNavigation')}
+              onClick={() => setSheetOpen(true)}
+            >
+              <Menu />
+            </Button>
+            <div className="min-w-0 flex-1">{props.headerStart}</div>
+            <div className="flex shrink-0 items-center gap-1">
+              {props.switcher}
+              {props.headerEnd}
+            </div>
+          </header>
+          {props.banner}
+          <main className={cn('min-w-0 flex-1', !props.flush && 'px-4 py-6 md:px-8 md:py-8')}>
+            {props.children}
+          </main>
+        </div>
       </div>
-    </div>
+    </ShellNavContext.Provider>
   )
 }
 

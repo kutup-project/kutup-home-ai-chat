@@ -66,7 +66,7 @@ export function SettingsPage({ onSignOut }: { onSignOut: () => void }) {
         </section>
 
         <Section title={t('settings.appearance')} description={t('settings.appearanceDescription')}>
-          <ThemeToggle onChrome={false} />
+          <ThemeToggle onChrome={false} labeled />
         </Section>
 
         <Section title={t('settings.language')} description={t('settings.languageDescription')}>

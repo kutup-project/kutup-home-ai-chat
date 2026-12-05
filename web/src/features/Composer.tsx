@@ -6,8 +6,10 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigg
 import { cn } from '../ui/lib/cn'
 
 /**
- * The message box, in Kutup Chat's shape: a rounded field that grows with the
- * text and a round send button. While a reply streams the button becomes Stop.
+ * The message box, as in HuggingChat: one rounded card with the field, which
+ * grows with the text, and under it a row with the tools, the caller's
+ * controls (the model and the context meter) and a round send button. While a
+ * reply streams the button becomes Stop.
  *
  * Keys: with a keyboard, Enter sends and Shift+Enter starts a new line. On a
  * touch screen there is no Shift: Enter starts a new line and the button sends,
@@ -23,12 +25,15 @@ export function Composer({
   onSend,
   onStop,
   web,
+  controls,
 }: {
   generating: boolean
   onSend: (content: string) => void
   onStop: () => void
   /** Web search toggle; absent when the server has no web tools. */
   web?: { on: boolean; toggle: () => void }
+  /** Shown after the tools button: the model picker, the context meter. */
+  controls?: React.ReactNode
 }) {
   const { t } = useTranslation()
   const [touch] = useState(isTouch)
@@ -59,73 +64,80 @@ export function Composer({
     }
   }
 
+  const tools = web ? (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className={cn(
+            'size-8 shrink-0 rounded-full',
+            web.on ? 'bg-primary/10 text-primary hover:bg-primary/15' : 'text-muted-foreground hover:bg-background',
+          )}
+          aria-label={`${t('tools.menu')}: ${web.on ? t('tools.webOn') : t('tools.webOff')}`}
+        >
+          {web.on ? <Globe /> : <SlidersHorizontal />}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-72">
+        <DropdownMenuLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          {t('tools.menu')}
+        </DropdownMenuLabel>
+        <ToolSwitch
+          icon={<Globe className="size-4" />}
+          label={t('tools.webToggle')}
+          description={t('tools.webDescription')}
+          checked={web.on}
+          onChange={web.toggle}
+        />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : null
+
   return (
-    <div>
-      <div className="flex items-end gap-1.5">
-        {web ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className={cn(
-                  'size-10 shrink-0 rounded-full',
-                  web.on ? 'bg-accent text-primary hover:bg-primary/10' : 'text-muted-foreground',
-                )}
-                aria-label={`${t('tools.menu')}: ${web.on ? t('tools.webOn') : t('tools.webOff')}`}
-              >
-                {web.on ? <Globe /> : <SlidersHorizontal />}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="start" className="w-72">
-              <DropdownMenuLabel className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                {t('tools.menu')}
-              </DropdownMenuLabel>
-              <ToolSwitch
-                icon={<Globe className="size-4" />}
-                label={t('tools.webToggle')}
-                description={t('tools.webDescription')}
-                checked={web.on}
-                onChange={web.toggle}
-              />
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-        <label className="min-w-0 flex-1">
-          <span className="sr-only">{t('composer.label')}</span>
-          <textarea
-            ref={ref}
-            rows={1}
-            value={text}
-            placeholder={web?.on ? t('composer.placeholderWeb') : t('composer.placeholder')}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKeyDown}
-            autoFocus={!touch}
-            enterKeyHint={touch ? 'enter' : 'send'}
-            className={cn(
-              'block max-h-60 min-h-10 w-full resize-none rounded-[1.25rem] border border-input bg-background px-4 py-2.5',
-              'text-base leading-5 placeholder:text-muted-foreground md:text-sm',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-            )}
-          />
-        </label>
+    <div
+      className={cn(
+        'rounded-[1.375rem] border border-border bg-muted/60 shadow-sm transition-colors',
+        'focus-within:border-foreground/20 focus-within:bg-muted/80',
+      )}
+    >
+      <label className="block">
+        <span className="sr-only">{t('composer.label')}</span>
+        <textarea
+          ref={ref}
+          rows={1}
+          value={text}
+          placeholder={web?.on ? t('composer.placeholderWeb') : t('composer.placeholder')}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          autoFocus={!touch}
+          enterKeyHint={touch ? 'enter' : 'send'}
+          className={cn(
+            'block max-h-60 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3',
+            'text-base leading-6 placeholder:text-muted-foreground focus:outline-none md:text-sm md:leading-6',
+          )}
+        />
+      </label>
+      <div className="flex h-11 items-center gap-0.5 px-1.5 pb-1.5">
+        {tools}
+        <div className="flex min-w-0 flex-1 items-center gap-0.5">{controls}</div>
         {generating ? (
           <Button
             type="button"
             size="icon"
             variant="outline"
-            className="size-10 shrink-0 rounded-full"
+            className="size-8 shrink-0 rounded-full"
             onClick={onStop}
             aria-label={t('composer.stop')}
           >
-            <Square className="fill-current" />
+            <Square className="size-3.5 fill-current" />
           </Button>
         ) : (
           <Button
             type="button"
             size="icon"
-            className="size-10 shrink-0 rounded-full"
+            className="size-8 shrink-0 rounded-full bg-foreground text-background hover:bg-foreground/85 disabled:bg-foreground/25 disabled:opacity-100"
             onClick={submit}
             disabled={!trimmed}
             aria-label={t('composer.send')}

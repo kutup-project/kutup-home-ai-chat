@@ -4,6 +4,7 @@ import { locale } from '../i18n'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { MessageSquareDashed, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
 import { useConversations } from '../App'
+import { useShellNav } from '../ui/components/app-shell'
 import { MessageResults, useMessageSearch } from './MessageSearch'
 import type { Conversation } from '../types'
 import { Button } from '../ui/components/button'
@@ -100,6 +101,7 @@ function ConversationRow({ conversation: c, selected }: { conversation: Conversa
   const { t } = useTranslation()
   const { remove, rename } = useConversations()
   const navigate = useNavigate()
+  const { closeNavigation } = useShellNav()
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [confirming, setConfirming] = useState(false)
@@ -130,6 +132,7 @@ function ConversationRow({ conversation: c, selected }: { conversation: Conversa
     <li className="group/row relative">
       <Link
         to={`/c/${c.id}`}
+        onClick={closeNavigation}
         aria-current={selected ? 'page' : undefined}
         className={cn(
           'flex h-[4.5rem] items-center gap-3 rounded-[10px] px-3 outline-none transition-colors',

@@ -27,7 +27,8 @@ export const tr: Messages = {
     openNavigation: 'Gezinmeyi aç',
     signOut: 'Oturumu kapat',
   },
-  theme: { light: 'Açık tema', dark: 'Koyu tema', system: 'Sistem temasını kullan' },
+  theme: { light: 'Açık tema', dark: 'Koyu tema', black: 'Daha koyu tema (siyaha yakın)', system: 'Sistem temasını kullan',
+    name: { light: 'Açık', dark: 'Koyu', black: 'Daha koyu', system: 'Sistem' } },
   editor: {
     code: { copy: 'Kodu kopyala', copied: 'Kopyalandı' },
     callout: {
@@ -216,7 +217,7 @@ export const tr: Messages = {
     signedInAs: '{{name}} olarak oturum açıldı.',
     signedInAsAdmin: '{{name}} olarak oturum açıldı (yönetici).',
     appearance: 'Görünüm',
-    appearanceDescription: 'Açık, koyu ya da bu cihazı takip et.',
+    appearanceDescription: 'Açık, koyu, daha koyu (siyaha yakın) ya da bu cihazı takip et.',
     language: 'Dil',
     languageDescription: 'Türkçe ya da İngilizce; bu cihazda hatırlanır.',
     passphrase: 'Parola',

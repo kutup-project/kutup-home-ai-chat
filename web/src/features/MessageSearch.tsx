@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
+import { useShellNav } from '../ui/components/app-shell'
 import { Link } from 'react-router-dom'
 import { Bot, User } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -67,6 +68,7 @@ function Snippet({ text }: { text: string }) {
 }
 
 export function MessageResults({ hits, q }: { hits: SearchHit[] | null; q: string }) {
+  const { closeNavigation } = useShellNav()
   const { t } = useTranslation()
   if (q.trim().length < 2) return null
   return (
@@ -82,6 +84,7 @@ export function MessageResults({ hits, q }: { hits: SearchHit[] | null; q: strin
             <li key={h.message_id}>
               <Link
                 to={`/c/${h.conversation_id}?m=${h.message_id}`}
+                onClick={closeNavigation}
                 className={cn(
                   'block rounded-[10px] px-3 py-2 outline-none transition-colors',
                   'hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',

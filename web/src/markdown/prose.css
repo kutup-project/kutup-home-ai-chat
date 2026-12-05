@@ -40,7 +40,7 @@
   --hl-deletion-bg: #ffebe9;
   --hl-addition-bg: #dafbe1;
 }
-.dark .prose pre code.hljs {
+:is(.dark, .black) .prose pre code.hljs {
   --hl-comment: #7f848e;
   --hl-keyword: #c678dd;
   --hl-string: #98c379;

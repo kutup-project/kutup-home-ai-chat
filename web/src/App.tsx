@@ -7,11 +7,12 @@ import { FeedbackButton } from './features/Feedback'
 import { QuotaMeter, UsageProvider } from './features/Usage'
 import { FeedbackPage } from './pages/FeedbackPage'
 import { ChatsPage } from './pages/ChatsPage'
+import { ConversationList } from './features/ConversationList'
 import { LoginPage } from './pages/LoginPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { UsersPage } from './pages/UsersPage'
 import type { Conversation, Me } from './types'
-import { AppShell, SidebarNavLink } from './ui/components/app-shell'
+import { AppShell, SidebarNavLink, useShellNav } from './ui/components/app-shell'
 import { AppSwitcher } from './ui/components/app-switcher'
 import { Button } from './ui/components/button'
 import { Input } from './ui/components/input'
@@ -99,11 +100,10 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
     [items, loaded, upsert, remove, rename],
   )
 
-  // An open chat has its own bar (back, title, model): on phones it takes the whole screen.
-  const [params] = useSearchParams()
+  // Below lg a chat takes the whole screen with its own bar; the list is in the sheet.
   const chatMatch = useMatch('/c/:id')
   const rootMatch = useMatch('/')
-  const inChat = chatMatch !== null || (rootMatch !== null && params.get('new') === '1')
+  const inChats = chatMatch !== null || rootMatch !== null
 
   const apps = useAppList(api.apps)
   const signOut = () => {
@@ -126,17 +126,10 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
       <AppShell
         appName=""
         flush
-        phoneHeader={!inChat}
-        primaryAction={
-          <Button
-            variant="chrome"
-            className="w-full justify-start border border-chrome-border"
-            onClick={() => navigate('/?new=1')}
-          >
-            <SquarePen />
-            {t('nav.newChat')}
-          </Button>
-        }
+        phoneHeader={!inChats}
+        compactBelow="lg"
+        sheetBody={<SheetChats selectedId={chatMatch?.params.id ?? null} />}
+        primaryAction={<NewChatButton />}
         nav={
           <>
             <SidebarNavLink to="/" end icon={<MessageSquare />} label={t('nav.chats')} />
@@ -172,6 +165,40 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
         </Routes>
       </AppShell>
     </ConversationsContext.Provider>
+  )
+}
+
+/** New chat in the sidebar and the sheet; it also closes the sheet (the address may not change). */
+function NewChatButton() {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const { closeNavigation } = useShellNav()
+  return (
+    <Button
+      variant="chrome"
+      className="w-full justify-start border border-chrome-border"
+      onClick={() => {
+        navigate('/?new=1')
+        closeNavigation()
+      }}
+    >
+      <SquarePen />
+      {t('nav.newChat')}
+    </Button>
+  )
+}
+
+/** The conversation list in the sheet: below lg it has no pane of its own. */
+function SheetChats({ selectedId }: { selectedId: string | null }) {
+  return (
+    <>
+      <div className="shrink-0 px-3 pb-1 pt-3">
+        <ChatSearchBox />
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
+        <ConversationList selectedId={selectedId} />
+      </div>
+    </>
   )
 }
 

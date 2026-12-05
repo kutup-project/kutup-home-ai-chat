@@ -61,7 +61,7 @@ export function UserBubble({
 
   return (
     <div className="group/msg flex flex-col items-end">
-      <div className="max-w-[min(36rem,calc(100%-3rem))] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm text-primary-foreground dark:bg-accent dark:text-foreground">
+      <div className="max-w-[min(36rem,calc(100%-3rem))] whitespace-pre-wrap break-words rounded-[1.25rem] bg-muted px-4 py-2.5 text-sm text-foreground">
         {m.content}
       </div>
       <div className="mt-1 flex h-6 items-center gap-1 text-xs text-muted-foreground">

@@ -27,7 +27,7 @@ export function Toaster() {
 
   return (
     <Sonner
-      theme={resolvedTheme === 'dark' ? 'dark' : 'light'}
+      theme={resolvedTheme === 'light' ? 'light' : 'dark'}
       position="bottom-right"
       // The tokens, so a toast belongs to the same surface as the cards behind
       // it in both themes.
