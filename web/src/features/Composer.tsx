@@ -7,9 +7,12 @@ import { cn } from '../ui/lib/cn'
 
 /**
  * The message box, as in HuggingChat: one rounded card with the field, which
- * grows with the text, and under it a row with the tools, the caller's
- * controls (the model and the context meter) and a round send button. While a
- * reply streams the button becomes Stop.
+ * grows with the text, the tools and a round send button; under the card a
+ * quiet line with the caller's controls (the model and the context meter) and
+ * a caveat on wide screens. That line lifts the card off the screen's bottom
+ * edge; on a touch screen it steps aside while the field has the focus (the
+ * on-screen keyboard is up), so the card sits right on the keyboard. While a
+ * reply streams the send button becomes Stop.
  *
  * Keys: with a keyboard, Enter sends and Shift+Enter starts a new line. On a
  * touch screen there is no Shift: Enter starts a new line and the button sends,
@@ -32,12 +35,13 @@ export function Composer({
   onStop: () => void
   /** Web search toggle; absent when the server has no web tools. */
   web?: { on: boolean; toggle: () => void }
-  /** Shown after the tools button: the model picker, the context meter. */
+  /** The line under the card: the model picker, the context meter. */
   controls?: React.ReactNode
 }) {
   const { t } = useTranslation()
   const [touch] = useState(isTouch)
   const [text, setText] = useState('')
+  const [focused, setFocused] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
   const trimmed = text.trim()
 
@@ -96,55 +100,68 @@ export function Composer({
   ) : null
 
   return (
-    <div
-      className={cn(
-        'rounded-[1.375rem] border border-border bg-muted/60 shadow-sm transition-colors',
-        'focus-within:border-foreground/20 focus-within:bg-muted/80',
-      )}
-    >
-      <label className="block">
-        <span className="sr-only">{t('composer.label')}</span>
-        <textarea
-          ref={ref}
-          rows={1}
-          value={text}
-          placeholder={web?.on ? t('composer.placeholderWeb') : t('composer.placeholder')}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={onKeyDown}
-          autoFocus={!touch}
-          enterKeyHint={touch ? 'enter' : 'send'}
-          className={cn(
-            'block max-h-60 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3',
-            'text-base leading-6 placeholder:text-muted-foreground focus:outline-none md:text-sm md:leading-6',
-          )}
-        />
-      </label>
-      <div className="flex h-11 items-center gap-0.5 px-1.5 pb-1.5">
-        {tools}
-        <div className="flex min-w-0 flex-1 items-center gap-0.5">{controls}</div>
-        {generating ? (
-          <Button
-            type="button"
-            size="icon"
-            variant="outline"
-            className="size-8 shrink-0 rounded-full"
-            onClick={onStop}
-            aria-label={t('composer.stop')}
-          >
-            <Square className="size-3.5 fill-current" />
-          </Button>
-        ) : (
-          <Button
-            type="button"
-            size="icon"
-            className="size-8 shrink-0 rounded-full bg-foreground text-background hover:bg-foreground/85 disabled:bg-foreground/25 disabled:opacity-100"
-            onClick={submit}
-            disabled={!trimmed}
-            aria-label={t('composer.send')}
-          >
-            <ArrowUp />
-          </Button>
+    <div>
+      <div
+        className={cn(
+          'rounded-[1.375rem] border border-border bg-muted shadow-sm transition-colors',
+          'focus-within:border-foreground/20',
         )}
+      >
+        <label className="block">
+          <span className="sr-only">{t('composer.label')}</span>
+          <textarea
+            ref={ref}
+            rows={1}
+            value={text}
+            placeholder={web?.on ? t('composer.placeholderWeb') : t('composer.placeholder')}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={onKeyDown}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+            autoFocus={!touch}
+            enterKeyHint={touch ? 'enter' : 'send'}
+            className={cn(
+              'block max-h-60 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3',
+              'text-base leading-6 placeholder:text-muted-foreground focus:outline-none md:text-sm md:leading-6',
+            )}
+          />
+        </label>
+        <div className="flex h-11 items-center gap-0.5 px-1.5 pb-1.5">
+          {tools}
+          <div className="flex-1" />
+          {generating ? (
+            <Button
+              type="button"
+              size="icon"
+              variant="outline"
+              className="size-8 shrink-0 rounded-full"
+              onClick={onStop}
+              aria-label={t('composer.stop')}
+            >
+              <Square className="size-3.5 fill-current" />
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="icon"
+              className="size-8 shrink-0 rounded-full bg-foreground text-background hover:bg-foreground/85 disabled:bg-foreground/25 disabled:opacity-100"
+              onClick={submit}
+              disabled={!trimmed}
+              aria-label={t('composer.send')}
+            >
+              <ArrowUp />
+            </Button>
+          )}
+        </div>
+      </div>
+      <div
+        className={cn(
+          'mt-1 flex h-7 min-w-0 items-center gap-0.5 px-1 text-xs text-muted-foreground',
+          touch && focused && 'hidden',
+        )}
+      >
+        {controls}
+        <span className="ml-auto hidden truncate pl-3 md:inline">{t('composer.caveat')}</span>
       </div>
     </div>
   )

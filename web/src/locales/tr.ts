@@ -211,7 +211,22 @@ export const tr: Messages = {
     deleted: 'Geri bildirim silindi',
     failed: 'Olmadı. Yeniden deneyin.',
   },
-  composer: { label: 'Mesaj', placeholder: 'Mesaj', placeholderWeb: 'Bir şey sorun, web açık', send: 'Gönder', stop: 'Oluşturmayı durdur' },
+  diagram: {
+    label: 'Diyagram',
+    showCode: 'Kodu göster',
+    showDiagram: 'Diyagramı göster',
+    expand: 'Tam boyut',
+    failed: 'Bu diyagram çizilemedi:',
+    drawing: 'Diyagram yanıt tamamlanınca çizilir.',
+  },
+  composer: {
+    label: 'Mesaj',
+    placeholder: 'Mesaj',
+    placeholderWeb: 'Bir şey sorun, web açık',
+    send: 'Gönder',
+    stop: 'Oluşturmayı durdur',
+    caveat: 'Yanıtlar yanlış olabilir; önemli olanı kontrol edin.',
+  },
   settings: {
     title: 'Ayarlar',
     signedInAs: '{{name}} olarak oturum açıldı.',

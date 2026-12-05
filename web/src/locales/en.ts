@@ -212,7 +212,22 @@ export const en = {
     deleted: 'Feedback deleted',
     failed: 'That did not work. Try again.',
   },
-  composer: { label: 'Message', placeholder: 'Message', placeholderWeb: 'Ask anything, the web is on', send: 'Send', stop: 'Stop generating' },
+  diagram: {
+    label: 'Diagram',
+    showCode: 'Show the code',
+    showDiagram: 'Show the diagram',
+    expand: 'Full size',
+    failed: 'This diagram could not be drawn:',
+    drawing: 'The diagram is drawn when the reply is complete.',
+  },
+  composer: {
+    label: 'Message',
+    placeholder: 'Message',
+    placeholderWeb: 'Ask anything, the web is on',
+    send: 'Send',
+    stop: 'Stop generating',
+    caveat: 'Answers can be wrong; check what matters.',
+  },
   settings: {
     title: 'Settings',
     signedInAs: 'Signed in as {{name}}.',

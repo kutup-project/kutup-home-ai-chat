@@ -90,6 +90,29 @@ export function ConversationView({ conversationId }: { conversationId: string | 
   const stick = useRef(true)
   // scrolled up from the newest message: a button brings the reader back
   const [away, setAway] = useState(false)
+  // the floating composer's height: the messages keep that much room at the bottom
+  const composerBox = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
+  const [composerH, setComposerH] = useState(0)
+  useLayoutEffect(() => {
+    const box = composerBox.current
+    if (!box) return
+    const obs = new ResizeObserver(() => setComposerH(box.offsetHeight))
+    obs.observe(box)
+    return () => obs.disconnect()
+  }, [])
+  // content that grows after it is shown (a diagram drawn, an image loaded) keeps a pinned
+  // reader at the newest message
+  useEffect(() => {
+    const el = content.current
+    if (!el) return
+    const obs = new ResizeObserver(() => {
+      const sc = scroller.current
+      if (sc && stick.current) sc.scrollTop = sc.scrollHeight
+    })
+    obs.observe(el)
+    return () => obs.disconnect()
+  }, [])
 
   const load = useCallback(async () => {
     if (conversationId === null) return
@@ -316,7 +339,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
 
       <div className="relative flex min-h-0 flex-1 flex-col">
         <div ref={scroller} onScroll={onScroll} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-          <div className="mx-auto flex max-w-3xl flex-col gap-6 px-4 py-6">
+          <div ref={content} className="mx-auto flex max-w-3xl flex-col gap-6 px-4 pt-6" style={{ paddingBottom: composerH + 16 }}>
             {loading ? <p className="text-center text-sm text-muted-foreground">{t('common.loading')}</p> : null}
             {!loading && messages.length === 0 && !draft ? (
               <div className="mt-[22vh] flex flex-col items-center gap-3 text-center">
@@ -367,50 +390,56 @@ export function ConversationView({ conversationId }: { conversationId: string | 
           title={t('thread.toLatest')}
           tabIndex={away ? 0 : -1}
           aria-hidden={!away}
+          style={{ bottom: composerH + 8 }}
           className={cn(
-            'absolute bottom-3 left-1/2 size-10 -translate-x-1/2 rounded-full bg-background shadow-md transition-opacity',
+            'absolute left-1/2 z-10 size-10 -translate-x-1/2 rounded-full bg-background shadow-md transition-opacity',
             away ? 'opacity-100' : 'pointer-events-none opacity-0',
           )}
         >
           <ArrowDown />
         </Button>
-      </div>
-
-      <div className="shrink-0 px-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] pt-1 md:px-4 md:pb-[max(1rem,env(safe-area-inset-bottom))]">
-        <div className="mx-auto max-w-3xl">
-          <Composer
-            generating={generating}
-            onSend={(c) => void send(c)}
-            onStop={stop}
-            web={me.tools ? { on: web, toggle: toggleWeb } : undefined}
-            controls={
-              <>
-                <Select value={model} onValueChange={(v) => void changeModel(v)} disabled={generating}>
-                  <SelectTrigger
-                    className={cn(
-                      'h-8 w-auto min-w-0 justify-start gap-1 rounded-full border-0 bg-transparent px-2.5 py-0 font-mono text-xs text-muted-foreground',
-                      'hover:bg-background hover:text-foreground focus:ring-offset-0 [&>span]:truncate [&>svg]:size-3.5',
-                    )}
-                    aria-label={t('thread.model')}
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent align="start">
-                    {modelOptions.map((m) => (
-                      <SelectItem key={m} value={m} className="font-mono text-xs">
-                        {m}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {context ? (
-                  <ContextMeter info={context} onCompact={!generating && messages.length >= 4 ? () => setCompactOpen(true) : undefined} />
-                ) : null}
-              </>
-            }
-          />
+        {/* The composer floats over the end of the messages, which fade out behind it
+            (HuggingChat); the messages leave room for it at the bottom. */}
+        <div
+          ref={composerBox}
+          className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-background from-60% to-transparent px-2.5 pb-[max(0.375rem,env(safe-area-inset-bottom))] pt-5 md:px-4 md:pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+        >
+          <div className="pointer-events-auto mx-auto max-w-3xl">
+              <Composer
+                generating={generating}
+                onSend={(c) => void send(c)}
+                onStop={stop}
+                web={me.tools ? { on: web, toggle: toggleWeb } : undefined}
+                controls={
+                  <>
+                    <Select value={model} onValueChange={(v) => void changeModel(v)} disabled={generating}>
+                      <SelectTrigger
+                        className={cn(
+                          'h-7 w-auto min-w-0 justify-start gap-1 rounded-md border-0 bg-transparent px-1.5 py-0 font-mono text-xs text-muted-foreground',
+                          'hover:bg-muted hover:text-foreground focus:ring-offset-0 [&>span]:truncate [&>svg]:size-3.5',
+                        )}
+                        aria-label={t('thread.model')}
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent align="start">
+                        {modelOptions.map((m) => (
+                          <SelectItem key={m} value={m} className="font-mono text-xs">
+                            {m}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {context ? (
+                      <ContextMeter info={context} onCompact={!generating && messages.length >= 4 ? () => setCompactOpen(true) : undefined} />
+                    ) : null}
+                  </>
+                }
+              />
+          </div>
         </div>
       </div>
+
 
       {conv ? (
         <CompactDialog
