@@ -21,10 +21,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '../ui/components/dropdown-menu'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/components/select'
 import { Textarea } from '../ui/components/textarea'
 import { cn } from '../ui/lib/cn'
 import { Composer } from './Composer'
+import { ModelPicker } from './ModelPicker'
 import { useShellNav } from '../ui/components/app-shell'
 import { useUsage } from './Usage'
 import { AssistantMessage, StreamingMessage, UserBubble } from './MessageBubble'
@@ -412,24 +412,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
                 web={me.tools ? { on: web, toggle: toggleWeb } : undefined}
                 controls={
                   <>
-                    <Select value={model} onValueChange={(v) => void changeModel(v)} disabled={generating}>
-                      <SelectTrigger
-                        className={cn(
-                          'h-7 w-auto min-w-0 justify-start gap-1 rounded-md border-0 bg-transparent px-1.5 py-0 font-mono text-xs text-muted-foreground',
-                          'hover:bg-muted hover:text-foreground focus:ring-offset-0 [&>span]:truncate [&>svg]:size-3.5',
-                        )}
-                        aria-label={t('thread.model')}
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent align="start">
-                        {modelOptions.map((m) => (
-                          <SelectItem key={m} value={m} className="font-mono text-xs">
-                            {m}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <ModelPicker value={model} options={modelOptions} onChange={(v) => void changeModel(v)} disabled={generating} />
                     {context ? (
                       <ContextMeter info={context} onCompact={!generating && messages.length >= 4 ? () => setCompactOpen(true) : undefined} />
                     ) : null}
