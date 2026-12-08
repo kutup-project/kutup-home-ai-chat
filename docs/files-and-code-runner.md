@@ -1,4 +1,4 @@
-# Files and code runner: design note
+# Files, projects and code runner: design note
 
 > **This is a design note for a feature that is not implemented.** Nothing described here exists
 > in the code: kutup-ai-chat has no file upload, no `run_code` tool and no sandbox. The note
@@ -89,6 +89,38 @@ the same chat and ask for another change. The model works with the files through
 - Sizing guide for the runner VM: 2 GB RAM, 2 vCPU and 10 GB disk are enough for 2–3
   conversations running code at once.
 
+### Projects: group chats and share files and instructions between them
+
+Like projects in Claude: a project collects chats, holds **instructions** and **project files**,
+and every chat in it can use them.
+
+- A project has a name, optional instructions (added to the system prompt of each of its chats)
+  and its files. A chat belongs to at most one project; chats can be moved in and out. Chats
+  outside a project work as today.
+- **Project files vs chat files:** files uploaded in a chat (and files `run_code` makes) belong to
+  that chat. "Add to project" copies one into the project, so other chats can use it. Project
+  files are uploaded on the project page too. Deleting a chat never deletes project files;
+  deleting a project asks whether to delete its chats or move them out.
+- **How a chat uses them:** every request lists the project's files (name, version, size, date).
+  Small text files are put into the prompt whole while they fit a budget (default 20 % of the
+  model's context, configurable); the rest are reached through tools:
+  - `read_file {name, from, to}`: a range of lines or pages of a file's extracted text;
+  - `search_files {query}`: full-text search (SQLite FTS5) over the extracted text of the
+    project's files, returning file, location and a short excerpt;
+  - `run_code` can name project files like chat files.
+  Text is extracted once when a file is added (PDF via poppler as `pdf_pages`, office files,
+  Markdown, code, CSV) and kept in SQLite beside the index. Embedding search can come later if
+  full-text search is not good enough; it needs an embedding model on the gateway.
+- **Storage:** `folder` backend: `<files_dir>/<user>/projects/<project-slug>/`. `drive` backend:
+  `AI Chat/<project name>/` holds the project files, with a `Chats/<chat name>/` folder for each
+  chat's own files (chats outside a project stay in `AI Chat/<chat name>/`). With `drive`, a
+  project can also *link* an existing Drive folder instead of holding copies: its files are read
+  from Drive at the current version, so edits made in Drive are seen by the chats.
+- Project files count toward the same per-user quota.
+- **UI:** "Projects" in the sidebar; a project page with its chats, instructions and files;
+  "New chat" inside a project; "Move to project" on a chat. The chat header shows the project.
+- Projects are per user (shared projects with other users can come later).
+
 ### In the chat
 
 - Tool `run_code {language, code, files}` → stdout, stderr, exit code, new files.
@@ -120,4 +152,5 @@ the same chat and ask for another change. The model works with the files through
 2. File uploads and versions in the chat.
 3. kutup-sandbox on its own VM with gVisor.
 4. `run_code` tool connecting them.
-5. The `drive` backend and attaching files from Drive.
+5. Projects: grouping, instructions, project files, `read_file` and `search_files`.
+6. The `drive` backend, attaching files from Drive and linked Drive folders.
