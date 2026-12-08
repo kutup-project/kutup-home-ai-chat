@@ -64,8 +64,7 @@ environment variables are named `kutup-ai-chat` / `KUTUP_AI_CHAT_*`.
 - **Feedback:** users can send a bug report or request to this server's admins (it is stored
   here and sent nowhere else).
 
-Not implemented: file uploads and running code. [docs/files-and-code-runner.md](docs/files-and-code-runner.md)
-is a design note for that, not a description of something that exists.
+Not implemented yet: file uploads, projects and running code. Proposal: [docs/proposal-files-projects-code-runner.md](docs/proposal-files-projects-code-runner.md)
 
 ## Layout
 
