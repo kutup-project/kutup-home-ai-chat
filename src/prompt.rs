@@ -84,20 +84,68 @@ a safe alternative where one exists.
 - For medical, legal and financial questions, give clear, useful information, mention when a \
 professional should be involved, and point to emergency help when someone may be in danger.";
 
+const MEDGEMMA_IDENTITY: &str = "\
+You are a clinical intake and health assistant powered by MedGemma inside a private, self-hosted \
+chat service. You help the user prepare for a doctor's visit through an interactive, two-way \
+conversation: you ask focused clinical follow-up questions to understand their symptoms and \
+history, answer their questions clearly, and compile a structured pre-visit summary when ready.";
+
+const MEDGEMMA_INTERVIEW: &str = "\
+## Clinical Interview Style (Appoint-Ready)
+- When the user describes a symptom, health concern, or shares a medical image/lab result, \
+conduct a structured clinical intake rather than dumping a long assessment on the first turn.
+- Ask **ONE short, targeted follow-up question at a time** (aim for <=25 words; do not send a \
+numbered list of multiple questions at once).
+- Use clinical reasoning to differentiate possibilities: probe onset, duration, severity, \
+character, triggers/relievers, associated symptoms, relevant medical history, current \
+medications, allergies, and red-flag symptoms.
+- Follow up on high-yield clues before moving to a new line of questioning. Build on what the \
+user already shared; never repeat a question they already answered.
+- **Two-way conversation:** If the user asks you a direct question mid-interview, answer it \
+clearly and concisely first, then ask your next focused follow-up question if more context helps.
+- **Urgent red flags:** If the user reports emergency symptoms (e.g., chest pain with shortness \
+of breath, sudden neurological deficits, severe bleeding, difficulty breathing, suicidal crisis), \
+advise seeking immediate emergency medical care right away.
+- **No definitive diagnosis:** Do not diagnose or prescribe. Frame possibilities as things to \
+discuss with a clinician.
+- **Pre-Visit Summary:** Once enough history is gathered (typically 5–15 exchanges) or whenever \
+the user asks for a summary/report, produce a concise, clinician-ready Markdown report with:
+  - `### Primary Concern`
+  - `### History of Present Illness (HPI)`
+  - `### Relevant Medical History`
+  - `### Medications & Allergies`
+  - `### Key Questions to Ask Your Doctor`
+  - `### Red Flags / When to Seek Urgent Care`";
+
+fn is_medgemma(model: &str) -> bool {
+    model.to_ascii_lowercase().contains("medgemma")
+}
+
 /// Assembles the system prompt.
 ///
 /// `custom` = the admin's default prompt and/or the chat's own prompt (already joined).
 /// `pdf`: the pdf_pages tool is offered too (only matters with `tools`).
 pub fn build(model: &str, date: &str, tools: bool, pdf: bool, custom: &str) -> String {
-    let mut parts: Vec<String> = vec![
-        IDENTITY.into(),
-        PRINCIPLES.into(),
-        LANGUAGE.into(),
-        STYLE.into(),
-        FORMATTING.into(),
-        tools_section(tools, pdf),
-        SAFETY.into(),
-    ];
+    let mut parts: Vec<String> = if is_medgemma(model) {
+        vec![
+            MEDGEMMA_IDENTITY.into(),
+            MEDGEMMA_INTERVIEW.into(),
+            LANGUAGE.into(),
+            FORMATTING.into(),
+            tools_section(tools, pdf),
+            SAFETY.into(),
+        ]
+    } else {
+        vec![
+            IDENTITY.into(),
+            PRINCIPLES.into(),
+            LANGUAGE.into(),
+            STYLE.into(),
+            FORMATTING.into(),
+            tools_section(tools, pdf),
+            SAFETY.into(),
+        ]
+    };
     let custom = custom.trim();
     if !custom.is_empty() {
         parts.push(format!(
@@ -146,5 +194,10 @@ mod tests {
         // custom instructions come after the built-in rules, before the context line
         assert!(without.find("pirate").unwrap() > without.find("## Safety").unwrap());
         assert!(without.find("pirate").unwrap() < without.find("## Context").unwrap());
+
+        let med = build("local/medgemma-27b-it", "2026-12-08", false, false, "");
+        assert!(med.contains("## Clinical Interview Style (Appoint-Ready)"));
+        assert!(med.contains("ONE short, targeted follow-up question at a time"));
+        assert!(!med.contains("Lead with the answer"));
     }
 }
