@@ -29,8 +29,8 @@ provider) for sign-in.
 The repository is `kutup-home-ai-chat`; the binary, the systemd unit, the default paths and the
 environment variables are named `kutup-ai-chat` / `KUTUP_AI_CHAT_*`.
 
-> **Status:** version 0.1.0, early. It is used by its author at home; there are no releases or
-> prebuilt binaries yet, and the configuration and API may still change.
+> **Status:** version 0.1.0, early. It is used by its author at home, and the configuration and
+> API may still change.
 
 ## Features
 
@@ -75,7 +75,8 @@ src/         Rust backend (main, config, api, admin, auth, db, llm, tools, promp
              kutup-home-oidc-client (a git dependency).
 migrations/  SQLite schema (embedded in the binary, applied at start)
 web/         static frontend (pnpm)
-deploy/      systemd unit
+deploy/      systemd unit, compose example (compose/compose.yaml), release image (release.Dockerfile)
+scripts/     build-dist.sh (release build in Docker), third-party-licenses.sh
 docs/        design notes
 ```
 
@@ -90,6 +91,10 @@ docs/        design notes
 
 ## Build
 
+`scripts/build-dist.sh . dist` builds both parts in Docker (static, musl) and collects
+everything an installation needs in `dist/`; the release workflow and `install.sh` use it.
+Without it:
+
 ```sh
 pnpm -C web install --frozen-lockfile && pnpm -C web build   # -> web/dist/
 cargo build --release --locked                               # -> target/release/kutup-ai-chat
@@ -99,6 +104,39 @@ cargo build --release --locked --target x86_64-unknown-linux-musl
 ```
 
 ## Install (Debian / systemd)
+
+On Linux with systemd (x86-64 or ARM64), as root. The latest release, a static binary and the
+web UI, checked against its SHA-256:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kutup-project/kutup-home-ai-chat/main/install.sh | sudo sh
+```
+
+Or from a clone, which builds the checked-out commit in Docker (nothing else is needed):
+
+```sh
+git clone https://github.com/kutup-project/kutup-home-ai-chat
+cd kutup-home-ai-chat
+sudo ./install.sh                 # sudo ./install.sh --release   installs the latest release instead
+```
+
+A first install puts the files in place, creates an empty `/etc/kutup-ai-chat/env` (mode 600)
+and enables the service without starting it. Then:
+
+```sh
+"${EDITOR:-vi}" /etc/kutup-ai-chat/config.toml   # at least allowed_origins and [upstream]
+"${EDITOR:-vi}" /etc/kutup-ai-chat/env           # KUTUP_AI_CHAT_UPSTREAM_KEY=... if the upstream needs a key
+systemctl start kutup-ai-chat
+kutup-ai-chat create-admin alice                 # first admin (prompts for the passphrase)
+```
+
+Running the installer again upgrades: it stops the service (replies still streaming to a
+browser finish first), backs up the database to `/var/backups/kutup-ai-chat/`, replaces the
+program and the web UI, and starts the service again. It never overwrites `config.toml`, `env`
+or the unit file; the shipped versions are kept in `/usr/local/share/kutup-ai-chat/` for
+comparison. A specific release: `... | sudo sh -s -- --release v0.1.0`.
+
+By hand, with the binary path from the [build](#build) step you used:
 
 ```sh
 install -m 755 target/x86_64-unknown-linux-musl/release/kutup-ai-chat /usr/local/bin/kutup-ai-chat
@@ -132,7 +170,7 @@ kutup-ai-chat create-admin USERNAME [CONFIG]    create an admin (prompts for the
 kutup-ai-chat reset-password USERNAME [CONFIG]  set a new passphrase, re-enable the user, sign them out everywhere
 kutup-ai-chat link-oidc USERNAME SUBJECT [CONFIG]  link a user to a provider account by its subject (`sub`)
 kutup-ai-chat unlink-oidc USERNAME [CONFIG]     remove that link and end the user's provider sessions
-kutup-ai-chat --help
+kutup-ai-chat --help | --version
 ```
 
 `CONFIG` defaults to `$KUTUP_AI_CHAT_CONFIG`, then `/etc/kutup-ai-chat/config.toml`. There is no
@@ -140,6 +178,27 @@ first-run setup in the browser: the first admin is created with `create-admin`; 
 are added by an admin on the Users page (or created at their first OIDC sign-in).
 `reset-password` is the way back in if the only admin forgets their passphrase; `link-oidc` is
 the way in when `password_login = false` and no admin is linked yet.
+
+### Docker
+
+Images for linux/amd64 and linux/arm64 are published with each release:
+`ghcr.io/kutup-project/kutup-home-ai-chat:<version>` (and `:latest`). They are distroless and
+run unprivileged; the configuration is mounted at `/etc/kutup-ai-chat/config.toml` and the
+database lives in the volume `/var/lib/kutup-ai-chat`. The paths and the listen address in
+`config.example.toml` already fit the image. With
+[`deploy/compose/compose.yaml`](deploy/compose/compose.yaml) (Docker Compose 2.24 or newer):
+
+```sh
+mkdir kutup-ai-chat && cd kutup-ai-chat
+curl -fsSLO https://raw.githubusercontent.com/kutup-project/kutup-home-ai-chat/main/deploy/compose/compose.yaml
+curl -fsSL -o config.toml https://raw.githubusercontent.com/kutup-project/kutup-home-ai-chat/main/config.example.toml
+"${EDITOR:-vi}" config.toml        # allowed_origins and [upstream]
+install -m 600 /dev/null env       # then add KUTUP_AI_CHAT_UPSTREAM_KEY=... if the upstream needs a key
+docker compose up -d
+docker compose exec chat kutup-ai-chat create-admin alice
+```
+
+`docker build -t kutup-ai-chat .` builds the same image from source.
 
 ## Configuration
 
@@ -257,7 +316,8 @@ Checks: `cargo test`, `cargo clippy --all-targets`, `pnpm -C web typecheck`.
   `sqlite3 /var/lib/kutup-ai-chat/kutup-ai-chat.db ".backup '/path/to/backup.db'"` while the
   service runs, or stop the service and copy the `.db` file together with its `-wal` and `-shm`
   files. Keep the config file, the `env` file and the OIDC client secret as well.
-- **Upgrade:** back up the database, replace the binary and `web/dist`, restart. Schema
+- **Upgrade:** run `install.sh` again (see [Install](#install-debian--systemd)); by hand, back
+  up the database, replace the binary and `web/dist`, restart. Schema
   migrations are embedded and applied at start. There are no downgrade migrations: an older
   binary does not start on a database a newer one has migrated, so going back means restoring
   the backup.

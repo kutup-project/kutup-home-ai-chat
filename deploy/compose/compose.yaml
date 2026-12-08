@@ -1,0 +1,26 @@
+# kutup-ai-chat with Docker Compose. Next to this file, a config.toml made from
+# config.example.toml (also in the image: /usr/share/doc/kutup-ai-chat/): its paths and listen
+# address already fit the image; set allowed_origins and [upstream]. The upstream's API key,
+# if it needs one, goes into a file named env (mode 600): KUTUP_AI_CHAT_UPSTREAM_KEY=...
+# Then:
+#   docker compose up -d
+#   docker compose exec chat kutup-ai-chat create-admin alice
+# Put koru (https://github.com/koru-project/koru) in front for HTTPS.
+services:
+  chat:
+    image: ghcr.io/kutup-project/kutup-home-ai-chat:0.1.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8090:8090"
+    env_file:
+      - path: ./env
+        required: false
+    volumes:
+      - ./config.toml:/etc/kutup-ai-chat/config.toml:ro
+      - data:/var/lib/kutup-ai-chat
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  data:

@@ -9,6 +9,7 @@
 //!   kutup-ai-chat reset-password USERNAME [CONFIG]  set a new passphrase, log out everywhere, re-enable
 //!   kutup-ai-chat link-oidc USERNAME SUBJECT [CONFIG]  link a user to a Kutup account (its `sub`)
 //!   kutup-ai-chat unlink-oidc USERNAME [CONFIG]     remove that link and end the user's Kutup sessions
+//!   kutup-ai-chat --help | --version
 
 mod admin;
 mod api;
@@ -71,7 +72,8 @@ const USAGE: &str = "usage: kutup-ai-chat [CONFIG]
        kutup-ai-chat create-admin USERNAME [CONFIG]
        kutup-ai-chat reset-password USERNAME [CONFIG]
        kutup-ai-chat link-oidc USERNAME SUBJECT [CONFIG]
-       kutup-ai-chat unlink-oidc USERNAME [CONFIG]";
+       kutup-ai-chat unlink-oidc USERNAME [CONFIG]
+       kutup-ai-chat --help | --version";
 
 fn config_path(arg: Option<String>) -> PathBuf {
     arg.map(PathBuf::from)
@@ -89,6 +91,10 @@ fn main() -> anyhow::Result<()> {
     match args.first().map(String::as_str) {
         Some("-h" | "--help") => {
             println!("{USAGE}");
+            Ok(())
+        }
+        Some("-V" | "--version") => {
+            println!("kutup-ai-chat {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Some(cmd @ ("create-admin" | "reset-password")) => {
