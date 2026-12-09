@@ -29,6 +29,8 @@ pub struct Config {
     pub tools: Tools,
     #[serde(default)]
     pub compaction: Compaction,
+    #[serde(default)]
+    pub files: Files,
     /// "Sign in with Kutup" (kutup-home-account).
     pub oidc: Option<kutup_home_oidc_client::OidcConfig>,
 }
@@ -112,6 +114,31 @@ impl Default for Tools {
             fetch_max_bytes: 3_000_000,
             fetch_chars: 15_000,
             max_rounds: 6,
+        }
+    }
+}
+
+/// Chat file uploads and artifacts (`[files]`); disabled until `dir` is set.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Files {
+    /// Directory holding versioned file blobs (`folder` backend). Unset = files disabled.
+    pub dir: Option<PathBuf>,
+    /// Maximum size of a single uploaded or generated file in bytes.
+    pub max_file_bytes: usize,
+    /// Maximum total bytes stored across all files for one user.
+    pub max_user_bytes: u64,
+    /// Maximum size of an uploaded image inlined as `image_url` to the model.
+    pub max_inline_image_bytes: usize,
+}
+
+impl Default for Files {
+    fn default() -> Self {
+        Self {
+            dir: None,
+            max_file_bytes: 50 * 1024 * 1024,
+            max_user_bytes: 2 * 1024 * 1024 * 1024,
+            max_inline_image_bytes: 5 * 1024 * 1024,
         }
     }
 }

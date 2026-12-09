@@ -3,7 +3,7 @@ use std::convert::Infallible;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::{DefaultBodyLimit, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Multipart, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -48,6 +48,7 @@ pub struct AppState {
     pub running: Running,
     pub limiter: Arc<Mutex<LoginLimiter>>,
     pub oidc: Option<Arc<kutup_home_oidc_client::Oidc>>,
+    pub files: Option<Arc<crate::files::FileService>>,
 }
 
 impl AppState {
@@ -62,6 +63,7 @@ impl AppState {
             running: Running::default(),
             limiter: Arc::default(),
             oidc: None,
+            files: None,
         }
     }
 
@@ -97,6 +99,14 @@ pub fn router(st: AppState) -> Router {
         .route("/conversations/{id}/stop", post(stop))
         .route("/conversations/{id}/compact", post(compact_conversation))
         .route("/conversations/{id}/export", get(export))
+        .route(
+            "/conversations/{id}/files",
+            get(list_files)
+                .post(upload_files)
+                .layer(DefaultBodyLimit::max(60 * 1024 * 1024)),
+        )
+        .route("/files/{public_id}", get(get_file).delete(delete_file))
+        .route("/files/{public_id}/versions", get(list_file_versions))
         .nest("/admin", crate::admin::routes())
         .fallback(|| async { ApiError::NotFound })
         .layer(SetResponseHeaderLayer::if_not_present(
@@ -346,6 +356,7 @@ async fn me(u: CurrentUser, State(st): State<AppState>) -> Json<Value> {
         "user": u.user,
         "default_model": st.cfg.upstream.default_model,
         "tools": st.tools.enabled(),
+        "files": st.files.is_some(),
         // "Sign in with Kutup", when configured: its name and whether this user is linked to it
         "kutup": st.oidc.as_ref().map(|o| json!({ "label": o.config().label, "linked": u.user.kutup_linked })),
         "version": env!("CARGO_PKG_VERSION"),
@@ -526,9 +537,14 @@ async fn get_conversation(
         crate::compaction::live(&messages, compactions.last()),
         budget,
     );
+    let files = match &st.files {
+        Some(f) => f.list_conversation_files(u.user.id, id).await?,
+        None => Vec::new(),
+    };
     Ok(Json(json!({
         "conversation": conv,
         "messages": messages,
+        "files": files,
         "generating": generating,
         "compactions": compactions,
         "context": details,
@@ -584,6 +600,9 @@ async fn delete_conversation(
     Path(pid): Path<String>,
 ) -> ApiResult<StatusCode> {
     let id = conversation_id(&st, &u, &pid).await?;
+    if let Some(files) = &st.files {
+        files.delete_conversation_files(u.user.id, id).await;
+    }
     if !db::delete_conversation(&st.pool, u.user.id, id).await? {
         return Err(ApiError::NotFound);
     }
@@ -629,6 +648,115 @@ async fn export(
         md,
     )
         .into_response())
+}
+
+// --- files ---
+
+fn require_files(st: &AppState) -> ApiResult<&crate::files::FileService> {
+    st.files
+        .as_deref()
+        .ok_or_else(|| ApiError::bad("files_disabled", "file uploads are not enabled"))
+}
+
+async fn list_files(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(pid): Path<String>,
+) -> ApiResult<Json<Vec<crate::files::FileSummary>>> {
+    let files = require_files(&st)?;
+    let id = conversation_id(&st, &u, &pid).await?;
+    Ok(Json(files.list_conversation_files(u.user.id, id).await?))
+}
+
+async fn upload_files(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(pid): Path<String>,
+    mut multipart: Multipart,
+) -> ApiResult<(StatusCode, Json<Vec<crate::files::FileSummary>>)> {
+    let files = require_files(&st)?;
+    let id = conversation_id(&st, &u, &pid).await?;
+    let mut saved = Vec::new();
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::bad("file_upload_invalid", format!("invalid multipart upload: {e}")))?
+    {
+        let raw_name = field.file_name().unwrap_or("upload.bin").to_string();
+        let mime = field.content_type().map(str::to_string);
+        let bytes = field
+            .bytes()
+            .await
+            .map_err(|e| ApiError::bad("file_upload_invalid", format!("failed reading upload: {e}")))?;
+        let summary = files
+            .save_version(
+                u.user.id,
+                id,
+                &raw_name,
+                &bytes,
+                mime.as_deref(),
+                "user_upload",
+            )
+            .await?;
+        saved.push(summary);
+    }
+    if saved.is_empty() {
+        return Err(ApiError::bad("file_empty", "no files were uploaded"));
+    }
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    version: Option<i64>,
+    download: Option<u8>,
+}
+
+async fn get_file(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(public_id): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> ApiResult<Response> {
+    let files = require_files(&st)?;
+    let (name, mime, bytes) = files
+        .read_version_bytes(u.user.id, &public_id, q.version)
+        .await?;
+    let safe_disp_name = name.replace(['"', '\\', '\r', '\n'], "_");
+    let disposition = if q.download.unwrap_or(0) != 0 {
+        format!("attachment; filename=\"{safe_disp_name}\"")
+    } else {
+        format!("inline; filename=\"{safe_disp_name}\"")
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+async fn list_file_versions(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(public_id): Path<String>,
+) -> ApiResult<Json<Vec<crate::files::FileVersionInfo>>> {
+    let files = require_files(&st)?;
+    Ok(Json(files.list_versions(u.user.id, &public_id).await?))
+}
+
+async fn delete_file(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(public_id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let files = require_files(&st)?;
+    files.delete_file(u.user.id, &public_id).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn clean_title(t: &str) -> ApiResult<String> {
@@ -788,6 +916,9 @@ struct SendBody {
     replace_from: Option<i64>,
     /// Offer web tools for this reply (default: on, if configured).
     tools: Option<bool>,
+    /// Public IDs of conversation files attached to this message.
+    #[serde(default)]
+    file_ids: Vec<String>,
 }
 
 /// Removes the conversation from the running map when the generation ends (or never starts).
@@ -844,6 +975,13 @@ async fn send_message(
     }
     let now = now();
     let user_msg = db::add_user_message(&st.pool, id, content, now).await?;
+    if !b.file_ids.is_empty()
+        && let Some(files) = &st.files
+    {
+        files
+            .attach_to_message(u.user.id, id, user_msg.id, &b.file_ids)
+            .await?;
+    }
     // first message: its first line is the title at once; the model then suggests a better one
     let mut title_from = None;
     if conv.title == NEW_TITLE {
@@ -1014,10 +1152,12 @@ async fn generate(
     cancel: CancellationToken,
     _guard: RunningGuard,
 ) {
-    let use_tools = caller.tools && st.tools.enabled();
-    let tool_defs = use_tools.then(|| st.tools.definitions());
+    let use_web_tools = caller.tools && st.tools.enabled();
+    let use_file_tools = st.files.is_some();
+    let any_tools = use_web_tools || use_file_tools;
+    let tool_defs = combined_tool_defs(&st, use_web_tools, use_file_tools);
 
-    let system = system_prompt(&st, &conv, use_tools);
+    let system = system_prompt(&st, &conv, use_web_tools);
     let budget = crate::compaction::budget(
         &st.cfg.upstream,
         &st.cfg.compaction,
@@ -1038,7 +1178,7 @@ async fn generate(
             &system,
             comp.as_ref(),
             live,
-            tools_overhead(&st, use_tools),
+            tools_overhead(&st, use_web_tools),
         );
         let failures = crate::compaction::failures(&st.pool, conv.id)
             .await
@@ -1053,11 +1193,14 @@ async fn generate(
             comp = Some(c);
         }
     }
-    let mut msgs = crate::compaction::context_messages(
+    let mut msgs = build_context_messages(
+        &st,
         &system,
         comp.as_ref(),
         crate::compaction::live(&history, comp.as_ref()),
-    );
+        conv.id,
+    )
+    .await;
 
     let mut reply = NewReply {
         model: conv.model.clone(),
@@ -1067,7 +1210,7 @@ async fn generate(
     let mut reasoning = String::new();
     let mut steps: Vec<ToolStep> = Vec::new();
     let (mut prompt_tokens, mut completion_tokens, mut got_usage) = (0i64, 0i64, false);
-    let max_rounds = if use_tools { st.tools.max_rounds() } else { 0 };
+    let max_rounds = if any_tools { st.tools.max_rounds() } else { 0 };
 
     // one gateway slot per conversation
     let session_id = conv.id.to_string();
@@ -1120,11 +1263,14 @@ async fn generate(
                     .await
                     {
                         comp = Some(c);
-                        msgs = crate::compaction::context_messages(
+                        msgs = build_context_messages(
+                            &st,
                             &system,
                             comp.as_ref(),
                             crate::compaction::live(&history, comp.as_ref()),
-                        );
+                            conv.id,
+                        )
+                        .await;
                         continue 'rounds;
                     }
                 }
@@ -1288,13 +1434,30 @@ async fn generate(
                     json!({ "id": c.id, "name": c.name, "input": input }),
                 ))
                 .await;
-            let outcome = tokio::select! {
-                o = st.tools.run(&c.id, &c.name, &c.arguments) => o,
-                _ = cancel.cancelled() => {
-                    reply.status = "stopped";
-                    break 'rounds;
+            let (outcome, files_changed) = if crate::files::is_file_tool(&c.name)
+                && let Some(files) = &st.files
+            {
+                let args: Value = serde_json::from_str(&c.arguments).unwrap_or(Value::Null);
+                tokio::select! {
+                    o = files.run_tool(caller.id, conv.id, &c.id, &c.name, &args) => o,
+                    _ = cancel.cancelled() => {
+                        reply.status = "stopped";
+                        break 'rounds;
+                    }
                 }
+            } else {
+                let o = tokio::select! {
+                    o = st.tools.run(&c.id, &c.name, &c.arguments) => o,
+                    _ = cancel.cancelled() => {
+                        reply.status = "stopped";
+                        break 'rounds;
+                    }
+                };
+                (o, false)
             };
+            if files_changed {
+                let _ = tx.send(event("files_updated", json!({}))).await;
+            }
             let _ = tx
                 .send(event("tool_end", json!({ "step": outcome.step })))
                 .await;
@@ -1383,8 +1546,52 @@ fn system_prompt(st: &AppState, conv: &Conversation, use_tools: bool) -> String 
         &today(),
         use_tools,
         st.tools.pdf_enabled(),
+        st.files.is_some(),
         &custom_prompt(st, conv),
     )
+}
+
+/// Combined OpenAI tool definitions for web tools and file tools.
+fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<Value> {
+    let mut defs: Vec<Value> = Vec::new();
+    if use_web && let Value::Array(arr) = st.tools.definitions() {
+        defs.extend(arr);
+    }
+    if use_files {
+        defs.extend(crate::files::FileService::tool_definitions());
+    }
+    (!defs.is_empty()).then_some(Value::Array(defs))
+}
+
+/// Builds chat-completions messages, injecting per-message file attachments into user turns
+/// (keeping the system prompt static for KV prefix-cache reuse).
+async fn build_context_messages(
+    st: &AppState,
+    system: &str,
+    comp: Option<&crate::compaction::Compaction>,
+    live: &[Message],
+    conv_id: i64,
+) -> Vec<Value> {
+    let mut msgs = crate::compaction::context_messages(system, comp, live);
+    let Some(files) = &st.files else {
+        return msgs;
+    };
+    let attachments = files.prompt_attachments(conv_id).await;
+    if attachments.is_empty() {
+        return msgs;
+    }
+    // `context_messages` emits: optional system, optional 2 summary turns, then non-empty `live` msgs.
+    let prefix_len = usize::from(!system.is_empty()) + if comp.is_some() { 2 } else { 0 };
+    let live_non_empty: Vec<&Message> = live.iter().filter(|m| !m.content.is_empty()).collect();
+    for (idx, m) in live_non_empty.iter().enumerate() {
+        if m.role == "user"
+            && let Some(atts) = attachments.get(&m.id)
+            && let Some(slot) = msgs.get_mut(prefix_len + idx)
+        {
+            slot["content"] = crate::files::format_user_turn(&m.content, atts);
+        }
+    }
+    msgs
 }
 
 /// The admin's default instructions and the chat's own prompt, added to the built-in prompt.
@@ -1403,11 +1610,8 @@ fn custom_prompt(st: &AppState, conv: &Conversation) -> String {
 
 /// Tokens of the tool definitions sent with each request (0 without tools).
 fn tools_overhead(st: &AppState, use_tools: bool) -> i64 {
-    if use_tools {
-        crate::compaction::estimate(&st.tools.definitions().to_string())
-    } else {
-        0
-    }
+    combined_tool_defs(st, use_tools, st.files.is_some())
+        .map_or(0, |d| crate::compaction::estimate(&d.to_string()))
 }
 
 /// Runs one compaction, reports it on the reply stream and records its token usage.
@@ -1482,10 +1686,10 @@ async fn run_compaction(
     result
 }
 
-/// The main argument of a tool call for display (query or URL).
+/// The main argument of a tool call for display (query, URL, or file name).
 fn tool_input(arguments: &str) -> String {
     let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
-    ["query", "url"]
+    ["query", "url", "name"]
         .iter()
         .find_map(|k| v[*k].as_str().map(str::to_string))
         .unwrap_or_default()

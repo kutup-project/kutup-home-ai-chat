@@ -11,6 +11,8 @@ use crate::{auth, db, limits, search};
 const DATABASE: &[u8] = include_bytes!("../tests/fixtures/previous-build/chat.sqlite3");
 /// The day the fixture was written (`_sqlx_migrations.installed_on`).
 const INSTALLED_ON: &str = "2026-11-22";
+/// Last migration version already present in the fixture database.
+const FIXTURE_MAX_VERSION: i64 = 10;
 const T: i64 = 1_795_000_000;
 
 /// Copies the fixture to a temporary file, opens it the way the server does (which runs the
@@ -32,7 +34,9 @@ async fn open_fixture(tag: &str) -> (std::path::PathBuf, SqlitePool) {
     assert_eq!(applied.len(), ours.iter().count());
     for (row, m) in applied.iter().zip(ours.iter()) {
         assert_eq!((row.0, row.1, row.2.as_slice()), (m.version, true, &*m.checksum));
-        assert!(row.3.starts_with(INSTALLED_ON), "version {} was applied again", row.0);
+        if row.0 <= FIXTURE_MAX_VERSION {
+            assert!(row.3.starts_with(INSTALLED_ON), "version {} was applied again", row.0);
+        }
     }
     let (check,): (String,) = sqlx::query_as("PRAGMA integrity_check").fetch_one(&pool).await.unwrap();
     assert_eq!(check, "ok");

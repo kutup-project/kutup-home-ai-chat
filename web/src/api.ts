@@ -3,6 +3,8 @@ import type {
   FeedbackDetails,
   FeedbackItem,
   FeedbackKind,
+  FileSummary,
+  FileVersionInfo,
   SearchHit,
   Compaction,
   AdminUser,
@@ -100,6 +102,34 @@ export const api = {
     request<{ compaction: Compaction | null }>('POST', `/conversations/${id}/compact`, { focus }),
   exportUrl: (id: string) => `/api/conversations/${id}/export`,
 
+  listFiles: (conversationId: string) => request<FileSummary[]>('GET', `/conversations/${conversationId}/files`),
+  uploadFiles: async (conversationId: string, files: File[]): Promise<FileSummary[]> => {
+    const form = new FormData()
+    for (const f of files) form.append('file', f, f.name)
+    const res = await fetch(`/api/conversations/${conversationId}/files`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    })
+    if (!res.ok) throw await toError(res)
+    return (await res.json()) as FileSummary[]
+  },
+  listFileVersions: (fileId: string) => request<FileVersionInfo[]>('GET', `/files/${fileId}/versions`),
+  deleteFile: (fileId: string) => request<void>('DELETE', `/files/${fileId}`),
+  fileUrl: (fileId: string, opts?: { version?: number; download?: boolean }) => {
+    const params = new URLSearchParams()
+    if (opts?.version !== undefined) params.set('version', String(opts.version))
+    if (opts?.download) params.set('download', '1')
+    const qs = params.toString()
+    return `/api/files/${fileId}${qs ? `?${qs}` : ''}`
+  },
+  fileText: async (fileId: string, version?: number): Promise<string> => {
+    const qs = version !== undefined ? `?version=${version}` : ''
+    const res = await fetch(`/api/files/${fileId}${qs}`, { credentials: 'same-origin' })
+    if (!res.ok) throw await toError(res)
+    return await res.text()
+  },
+
   myUsage: () => request<MyUsage>('GET', '/me/usage'),
 
   users: () => request<AdminUser[]>('GET', '/admin/users'),
@@ -129,6 +159,7 @@ export interface StreamHandlers {
   queued?: (d: { position: number | null }) => void
   tool_start?: (d: { id: string; name: string; input: string }) => void
   tool_end?: (d: { step: ToolStep }) => void
+  files_updated?: (d: Record<string, never>) => void
   done?: (d: { message: Message }) => void
   /** The model's title for a new chat (may arrive before or after `done`). */
   title?: (d: { conversation: Conversation }) => void
@@ -141,7 +172,7 @@ export interface StreamHandlers {
 /** Sends a message and reads the server-sent events of the reply until the stream ends. */
 export async function sendMessage(
   conversationId: string,
-  body: { content: string; replace_from?: number; tools?: boolean },
+  body: { content: string; replace_from?: number; tools?: boolean; file_ids?: string[] },
   handlers: StreamHandlers,
 ): Promise<void> {
   const res = await fetch(`/api/conversations/${conversationId}/messages`, {

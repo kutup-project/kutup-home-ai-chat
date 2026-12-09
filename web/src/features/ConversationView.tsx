@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Archive, ArrowDown, ChevronDown, Download, Menu, ScrollText, Sparkles, SquarePen } from 'lucide-react'
+import { Archive, ArrowDown, ChevronDown, Download, FileText, Image as ImageIcon, Menu, ScrollText, Sparkles, SquarePen } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useConversations, useSession } from '../App'
 import { api, sendMessage, serverMessage } from '../api'
-import type { Compaction, ContextInfo, Conversation, Message } from '../types'
+import type { Compaction, ContextInfo, Conversation, FileSummary, Message } from '../types'
 import { Button } from '../ui/components/button'
 import {
   Dialog,
@@ -24,6 +24,7 @@ import {
 import { Textarea } from '../ui/components/textarea'
 import { cn } from '../ui/lib/cn'
 import { Composer } from './Composer'
+import { FileDrawer } from './FileDrawer'
 import { ModelPicker } from './ModelPicker'
 import { useShellNav } from '../ui/components/app-shell'
 import { useUsage } from './Usage'
@@ -68,6 +69,9 @@ export function ConversationView({ conversationId }: { conversationId: string | 
   const { openNavigation } = useShellNav()
   const [conv, setConv] = useState<Conversation | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [files, setFiles] = useState<FileSummary[]>([])
+  const [pendingFiles, setPendingFiles] = useState<File[]>([])
+  const [activeFileId, setActiveFileId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
   const [remoteBusy, setRemoteBusy] = useState(false)
@@ -121,6 +125,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
       setConv(d.conversation)
       setModel(d.conversation.model)
       setMessages(d.messages)
+      setFiles(d.files ?? [])
       setCompactions(d.compactions)
       setContext(d.context)
       setRemoteBusy(d.generating)
@@ -189,6 +194,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
     setBusy(true)
     stick.current = true
     let id = conversationId
+    const toUpload = replaceFrom === undefined ? pendingFiles : []
     try {
       if (id === null) {
         const c = await api.createConversation(model)
@@ -198,6 +204,14 @@ export function ConversationView({ conversationId }: { conversationId: string | 
         // Show the chat's address now without remounting this view mid-stream;
         // the router catches up when the reply is done.
         history.replaceState(history.state, '', `/c/${id}`)
+      }
+      let uploadedIds: string[] = []
+      if (toUpload.length > 0 && me.files) {
+        const uploaded = await api.uploadFiles(id, toUpload)
+        uploadedIds = uploaded.map((f) => f.id)
+        setPendingFiles([])
+        const latest = await api.listFiles(id)
+        setFiles(latest)
       }
       const kept = replaceFrom === undefined ? messages : messages.filter((m) => m.id < replaceFrom)
       const pending: Message = {
@@ -219,7 +233,12 @@ export function ConversationView({ conversationId }: { conversationId: string | 
 
       await sendMessage(
         id,
-        { content, replace_from: replaceFrom, tools: me.tools && web },
+        {
+          content,
+          replace_from: replaceFrom,
+          tools: me.tools && web,
+          file_ids: uploadedIds.length ? uploadedIds : undefined,
+        },
         {
           user: ({ message, conversation }) => {
             setMessages((list) => list.map((m) => (m.id === -1 ? message : m)))
@@ -246,6 +265,14 @@ export function ConversationView({ conversationId }: { conversationId: string | 
             setDraft((d) =>
               d ? { ...d, steps: d.steps.map((x) => (x.id === step.id ? { ...step, pending: false } : x)) } : d,
             ),
+          files_updated: () => {
+            if (id) {
+              void api.listFiles(id).then(
+                (list) => setFiles(list),
+                () => {},
+              )
+            }
+          },
           done: ({ message }) => setMessages((list) => [...list, message]),
           error: (e) => setError(serverMessage(e)),
         },
@@ -284,9 +311,21 @@ export function ConversationView({ conversationId }: { conversationId: string | 
   const lastAssistantId = [...messages].reverse().find((m) => m.role === 'assistant')?.id
   const generating = busy || remoteBusy
   const modelOptions = models.includes(model) ? models : [model, ...models]
+  const activeFile = files.find((f) => f.id === activeFileId) ?? null
+
+  const removeFile = async (fileId: string) => {
+    try {
+      await api.deleteFile(fileId)
+      setFiles((list) => list.filter((f) => f.id !== fileId))
+      if (activeFileId === fileId) setActiveFileId(null)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t('files.deleteFailed'))
+    }
+  }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0">
+      <div className="flex min-w-0 flex-1 flex-col">
       {/* The bar, as in HuggingChat on phones: a floating rounded bar with the sheet (the
           list), the title and New chat. The title opens the chat's menu. From lg it is a
           plain bar over the chat (the list and New chat are on the left). */}
@@ -335,6 +374,31 @@ export function ConversationView({ conversationId }: { conversationId: string | 
             </Link>
           </Button>
         </div>
+        {files.length > 0 ? (
+          <div className="flex items-center gap-1.5 overflow-x-auto border-b border-border/70 px-3 py-1.5 lg:px-4">
+            {files.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setActiveFileId((cur) => (cur === f.id ? null : f.id))}
+                className={cn(
+                  'inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors',
+                  activeFileId === f.id
+                    ? 'border-primary bg-primary/10 text-primary'
+                    : 'border-border bg-muted/60 text-foreground hover:bg-muted',
+                )}
+              >
+                {f.is_image ? (
+                  <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                ) : (
+                  <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                )}
+                <span className="max-w-[12rem] truncate">{f.name}</span>
+                <span className="text-[0.68rem] text-muted-foreground">v{f.version}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -410,6 +474,15 @@ export function ConversationView({ conversationId }: { conversationId: string | 
                 onSend={(c) => void send(c)}
                 onStop={stop}
                 web={me.tools ? { on: web, toggle: toggleWeb } : undefined}
+                files={
+                  me.files
+                    ? {
+                        pending: pendingFiles,
+                        onAdd: (added) => setPendingFiles((prev) => [...prev, ...added]),
+                        onRemove: (idx) => setPendingFiles((prev) => prev.filter((_, i) => i !== idx)),
+                      }
+                    : undefined
+                }
                 controls={
                   <>
                     <ModelPicker value={model} options={modelOptions} onChange={(v) => void changeModel(v)} disabled={generating} />
@@ -450,6 +523,14 @@ export function ConversationView({ conversationId }: { conversationId: string | 
             setConv(c)
             upsert(c)
           }}
+        />
+      ) : null}
+      </div>
+      {activeFile ? (
+        <FileDrawer
+          file={activeFile}
+          onClose={() => setActiveFileId(null)}
+          onDelete={(fileId) => void removeFile(fileId)}
         />
       ) : null}
     </div>

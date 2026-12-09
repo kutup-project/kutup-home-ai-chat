@@ -12,6 +12,8 @@ export interface Me {
   version: string
   /** Web tools (search / fetch) are configured on the server. */
   tools: boolean
+  /** File upload and workspace tools are configured on the server. */
+  files?: boolean
 }
 
 export interface Conversation {
@@ -86,9 +88,30 @@ export interface ContextInfo {
   measured: number | null
 }
 
+export interface FileSummary {
+  id: string
+  name: string
+  mime_type: string
+  version: number
+  size_bytes: number
+  source: string
+  is_image: boolean
+  is_text: boolean
+  created_at: number
+  updated_at: number
+}
+
+export interface FileVersionInfo {
+  version: number
+  size_bytes: number
+  source: string
+  created_at: number
+}
+
 export interface ConversationDetail {
   conversation: Conversation
   messages: Message[]
+  files?: FileSummary[]
   generating: boolean
   compactions: Compaction[]
   context: ContextInfo

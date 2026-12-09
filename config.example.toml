@@ -44,6 +44,12 @@ reserve_tokens = 16384
 keep_tokens = 20000                           # recent tokens kept word for word (at most a quarter of the threshold)
 summary_max_tokens = 4096                     # upper bound for the summary
 
+# [files]                                     # file uploads, vision attachments & Artifacts (off unless dir is set)
+# dir = "/var/lib/kutup-ai-chat/files"        # local directory for versioned file blobs
+# max_file_bytes = 52428800                   # 50 MiB per file
+# max_user_bytes = 2147483648                 # 2 GiB per user
+# max_inline_image_bytes = 5242880            # 5 MiB max image size inlined to vision models
+
 # Sign-in through kutup-home-account or another OpenID Connect provider that signs ID tokens
 # with ES256. Register there, for this client, the redirect URI
 # <first allowed origin>/auth/kutup/callback and the post-logout redirect URI

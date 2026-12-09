@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowUp, Globe, SlidersHorizontal, Square } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import { ArrowUp, FileText, Globe, Image as ImageIcon, Paperclip, SlidersHorizontal, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../ui/components/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from '../ui/components/dropdown-menu'
@@ -26,6 +26,7 @@ export function Composer({
   onSend,
   onStop,
   web,
+  files,
   controls,
 }: {
   generating: boolean
@@ -33,14 +34,48 @@ export function Composer({
   onStop: () => void
   /** Web search toggle; absent when the server has no web tools. */
   web?: { on: boolean; toggle: () => void }
+  /** Pending file attachments; absent when file uploads are disabled on the server. */
+  files?: {
+    pending: File[]
+    onAdd: (added: File[]) => void
+    onRemove: (index: number) => void
+  }
   /** Next to the send button: the model picker, the context meter. */
   controls?: React.ReactNode
 }) {
   const { t } = useTranslation()
   const [touch] = useState(isTouch)
   const [text, setText] = useState('')
+  const [dragging, setDragging] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
   const trimmed = text.trim()
+
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    if (!files) return
+    e.preventDefault()
+    setDragging(true)
+  }
+  const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!files) return
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return
+    setDragging(false)
+  }
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    if (!files) return
+    e.preventDefault()
+    setDragging(false)
+    const dropped = Array.from(e.dataTransfer.files ?? [])
+    if (dropped.length) files.onAdd(dropped)
+  }
+  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!files) return
+    const pasted = Array.from(e.clipboardData.files ?? [])
+    if (pasted.length) {
+      e.preventDefault()
+      files.onAdd(pasted)
+    }
+  }
 
   useLayoutEffect(() => {
     const el = ref.current
@@ -99,11 +134,44 @@ export function Composer({
   return (
     <div>
       <div
+        onDragOver={onDragOver}
+        onDragLeave={onDragLeave}
+        onDrop={onDrop}
         className={cn(
           'rounded-[1.375rem] border border-border bg-muted shadow-sm transition-colors',
           'focus-within:border-foreground/20',
+          dragging && 'border-primary ring-2 ring-primary/30',
         )}
       >
+        {files && files.pending.length > 0 ? (
+          <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
+            {files.pending.map((f, idx) => {
+              const isImg = f.type.startsWith('image/')
+              return (
+                <span
+                  key={`${f.name}-${f.size}-${idx}`}
+                  className="inline-flex max-w-[14rem] items-center gap-1.5 rounded-lg border border-border bg-background px-2 py-1 text-xs"
+                >
+                  {isImg ? (
+                    <ImageIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  ) : (
+                    <FileText className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                  )}
+                  <span className="truncate font-medium">{f.name}</span>
+                  <span className="shrink-0 text-muted-foreground">{formatBytes(f.size)}</span>
+                  <button
+                    type="button"
+                    onClick={() => files.onRemove(idx)}
+                    aria-label={t('files.remove')}
+                    className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <X className="size-3" />
+                  </button>
+                </span>
+              )
+            })}
+          </div>
+        ) : null}
         <label className="block">
           <span className="sr-only">{t('composer.label')}</span>
           <textarea
@@ -113,6 +181,7 @@ export function Composer({
             placeholder={web?.on ? t('composer.placeholderWeb') : t('composer.placeholder')}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={onKeyDown}
+            onPaste={onPaste}
             autoFocus={!touch}
             enterKeyHint={touch ? 'enter' : 'send'}
             className={cn(
@@ -122,6 +191,33 @@ export function Composer({
           />
         </label>
         <div className="flex h-11 items-center gap-0.5 px-1.5 pb-1.5">
+          {files ? (
+            <>
+              <input
+                ref={fileInput}
+                type="file"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const list = Array.from(e.target.files ?? [])
+                  if (list.length) files.onAdd(list)
+                  e.target.value = ''
+                }}
+              />
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                disabled={generating}
+                className="size-8 shrink-0 rounded-full text-muted-foreground hover:bg-background"
+                onClick={() => fileInput.current?.click()}
+                aria-label={t('files.attach')}
+                title={t('files.attach')}
+              >
+                <Paperclip className="size-4" />
+              </Button>
+            </>
+          ) : null}
           {tools}
           <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5 pl-1">{controls}</div>
           {generating ? (
@@ -157,6 +253,12 @@ export function Composer({
 /** A touch screen without a mouse: phones and tablets (no Shift key, an on-screen keyboard). */
 function isTouch(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.('(hover: none) and (pointer: coarse)').matches === true
+}
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`
 }
 
 /** One row in the tools menu: icon, label, description and an on/off switch. */

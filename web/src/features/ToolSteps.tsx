@@ -28,6 +28,11 @@ function stepText(s: LiveStep, t: (k: string, o?: Record<string, unknown>) => st
   if (s.name === 'web_search') return t(s.pending ? 'tools.searching' : 'tools.searched', { query: s.input })
   if (s.name === 'web_fetch') return t(s.pending ? 'tools.reading' : 'tools.read', { host: hostOf(s.input) })
   if (s.name === 'pdf_pages') return t(s.pending ? 'tools.viewing' : 'tools.viewed', { host: hostOf(s.input.split(' ')[0]) })
+  if (s.name === 'list_files') return t(s.pending ? 'files.toolListing' : 'files.toolListed')
+  if (s.name === 'read_file') return t(s.pending ? 'files.toolReading' : 'files.toolRead', { name: s.input })
+  if (s.name === 'search_files') return t(s.pending ? 'files.toolSearching' : 'files.toolSearched', { query: s.input })
+  if (s.name === 'write_file') return t(s.pending ? 'files.toolWriting' : 'files.toolWritten', { name: s.input })
+  if (s.name === 'edit_file') return t(s.pending ? 'files.toolEditing' : 'files.toolEdited', { name: s.input })
   return t(s.pending ? 'tools.using' : 'tools.used', { name: s.name })
 }
 

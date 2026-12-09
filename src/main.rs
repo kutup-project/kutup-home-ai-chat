@@ -21,6 +21,7 @@ mod config;
 mod db;
 mod error;
 mod feedback;
+mod files;
 mod i18n;
 #[cfg(test)]
 mod kutup_tests;
@@ -244,6 +245,10 @@ async fn serve(path: PathBuf) -> anyhow::Result<()> {
         );
     }
     let mut state = api::AppState::new(cfg.clone(), pool.clone(), upstream, tools);
+    if let Some(files) = files::FileService::from_config(&cfg.files, pool.clone()).context("[files]")? {
+        info!(dir = %cfg.files.dir.as_ref().unwrap().display(), "file storage enabled");
+        state.files = Some(files);
+    }
     if let Some(o) = &cfg.oidc {
         state.oidc = Some(Arc::new(kutup_home_oidc_client::Oidc::new(o.clone(), &cfg.allowed_origins[0]).context("[oidc]")?));
     }
