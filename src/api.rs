@@ -738,7 +738,7 @@ async fn upload_files(
                 &raw_name,
                 &bytes,
                 mime.as_deref(),
-                "user_upload",
+                "upload",
             )
             .await?;
         saved.push(summary);

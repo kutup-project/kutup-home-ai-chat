@@ -232,6 +232,7 @@ impl FileService {
         let sha = sha256_hex(bytes);
         let ts = now();
 
+        let mut tx = self.pool.begin().await?;
         let existing = sqlx::query(
             "SELECT id, public_id, current_version, created_at FROM files
              WHERE conversation_id = ? AND user_id = ? AND name = ?",
@@ -239,7 +240,7 @@ impl FileService {
         .bind(conv_id)
         .bind(user_id)
         .bind(&name)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&mut *tx)
         .await?;
 
         let (file_id, public_id, version, created_at) = match existing {
@@ -263,7 +264,7 @@ impl FileService {
                 .bind(&mime)
                 .bind(ts)
                 .bind(ts)
-                .execute(&self.pool)
+                .execute(&mut *tx)
                 .await?;
                 (res.last_insert_rowid(), pid, 1, ts)
             }
@@ -287,7 +288,7 @@ impl FileService {
         .bind(source)
         .bind(&extracted)
         .bind(ts)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
 
         sqlx::query("UPDATE files SET current_version = ?, mime_type = ?, updated_at = ? WHERE id = ?")
@@ -295,13 +296,13 @@ impl FileService {
             .bind(&mime)
             .bind(ts)
             .bind(file_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
 
         // Update FTS5 index with the latest version's extracted text
         sqlx::query("DELETE FROM file_text_fts WHERE file_id = ?")
             .bind(file_id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         if let Some(ref text) = extracted {
             sqlx::query(
@@ -313,9 +314,10 @@ impl FileService {
             .bind(version)
             .bind(&name)
             .bind(text)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         }
+        tx.commit().await?;
 
         Ok(FileSummary {
             id: public_id,
