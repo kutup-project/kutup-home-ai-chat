@@ -29,6 +29,7 @@ mod limits;
 mod llm;
 mod projects;
 mod prompt;
+mod sandbox;
 mod search;
 mod tools;
 
@@ -249,6 +250,13 @@ async fn serve(path: PathBuf) -> anyhow::Result<()> {
     if let Some(files) = files::FileService::from_config(&cfg.files, pool.clone()).context("[files]")? {
         info!(dir = %cfg.files.dir.as_ref().unwrap().display(), "file storage enabled");
         state.files = Some(files);
+    }
+    let sandbox_key = std::env::var(config::SANDBOX_KEY_ENV)
+        .ok()
+        .filter(|k| !k.trim().is_empty());
+    if let Some(sbx) = sandbox::SandboxClient::from_config(&cfg.tools, sandbox_key).context("[tools.sandbox_url]")? {
+        info!(url = %cfg.tools.sandbox_url.as_deref().unwrap_or(""), "code sandbox enabled");
+        state.sandbox = Some(sbx);
     }
     if let Some(o) = &cfg.oidc {
         state.oidc = Some(Arc::new(kutup_home_oidc_client::Oidc::new(o.clone(), &cfg.allowed_origins[0]).context("[oidc]")?));

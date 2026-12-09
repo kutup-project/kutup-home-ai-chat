@@ -8,6 +8,8 @@ use serde::Deserialize;
 pub const KEY_ENV: &str = "KUTUP_AI_CHAT_UPSTREAM_KEY";
 /// Environment variable holding the kutup-crawl API key (optional).
 pub const CRAWL_KEY_ENV: &str = "KUTUP_AI_CHAT_CRAWL_KEY";
+/// Environment variable holding the kutup-sandbox API key (optional).
+pub const SANDBOX_KEY_ENV: &str = "KUTUP_AI_CHAT_SANDBOX_KEY";
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -100,6 +102,10 @@ pub struct Tools {
     pub fetch_chars: usize,
     /// Tool rounds per reply before the model must answer.
     pub max_rounds: usize,
+    /// Optional kutup-sandbox base URL (e.g. "http://10.17.17.29:8099") for `run_code`.
+    pub sandbox_url: Option<String>,
+    /// Default timeout for `run_code` executions in seconds.
+    pub sandbox_timeout_secs: u64,
 }
 
 impl Default for Tools {
@@ -114,6 +120,8 @@ impl Default for Tools {
             fetch_max_bytes: 3_000_000,
             fetch_chars: 15_000,
             max_rounds: 6,
+            sandbox_url: None,
+            sandbox_timeout_secs: 30,
         }
     }
 }

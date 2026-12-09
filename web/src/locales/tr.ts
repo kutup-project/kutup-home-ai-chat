@@ -404,6 +404,8 @@ export const tr: Messages = {
     toolWritten: '{{name}} yazıldı',
     toolEditing: '{{name}} düzenleniyor…',
     toolEdited: '{{name}} düzenlendi',
+    toolRunningCode: 'Korumalı ortamda {{lang}} çalıştırılıyor…',
+    toolRanCode: 'Korumalı ortamda {{lang}} çalıştırıldı',
   },
   users: {
     title: 'Kullanıcılar',

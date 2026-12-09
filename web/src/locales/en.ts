@@ -407,6 +407,8 @@ export const en = {
     toolWritten: 'Wrote {{name}}',
     toolEditing: 'Editing {{name}}…',
     toolEdited: 'Edited {{name}}',
+    toolRunningCode: 'Running {{lang}} in sandbox…',
+    toolRanCode: 'Ran {{lang}} in sandbox',
   },
   users: {
     title: 'Users',

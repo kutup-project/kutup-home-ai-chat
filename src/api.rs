@@ -49,6 +49,7 @@ pub struct AppState {
     pub limiter: Arc<Mutex<LoginLimiter>>,
     pub oidc: Option<Arc<kutup_home_oidc_client::Oidc>>,
     pub files: Option<Arc<crate::files::FileService>>,
+    pub sandbox: Option<Arc<crate::sandbox::SandboxClient>>,
 }
 
 impl AppState {
@@ -64,6 +65,7 @@ impl AppState {
             limiter: Arc::default(),
             oidc: None,
             files: None,
+            sandbox: None,
         }
     }
 
@@ -1654,7 +1656,18 @@ async fn generate(
                     json!({ "id": c.id, "name": c.name, "input": input }),
                 ))
                 .await;
-            let (outcome, files_changed) = if crate::files::is_file_tool(&c.name)
+            let (outcome, files_changed) = if c.name == "run_code"
+                && let (Some(sbx), Some(files)) = (&st.sandbox, &st.files)
+            {
+                let args: Value = serde_json::from_str(&c.arguments).unwrap_or(Value::Null);
+                tokio::select! {
+                    o = sbx.run_code(files, caller.id, conv.id, conv.project_id, &c.id, &args) => o,
+                    _ = cancel.cancelled() => {
+                        reply.status = "stopped";
+                        break 'rounds;
+                    }
+                }
+            } else if crate::files::is_file_tool(&c.name)
                 && let Some(files) = &st.files
             {
                 let args: Value = serde_json::from_str(&c.arguments).unwrap_or(Value::Null);
@@ -1781,11 +1794,12 @@ async fn system_prompt(st: &AppState, user_id: i64, conv: &Conversation, use_too
         use_tools,
         st.tools.pdf_enabled(),
         st.files.is_some(),
+        st.files.is_some() && st.sandbox.is_some(),
         &custom,
     )
 }
 
-/// Combined OpenAI tool definitions for web tools and file tools.
+/// Combined OpenAI tool definitions for web tools, file tools, and sandbox runner.
 fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<Value> {
     let mut defs: Vec<Value> = Vec::new();
     if use_web && let Value::Array(arr) = st.tools.definitions() {
@@ -1793,6 +1807,9 @@ fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<V
     }
     if use_files {
         defs.extend(crate::files::FileService::tool_definitions());
+        if st.sandbox.is_some() {
+            defs.push(crate::sandbox::SandboxClient::tool_definition());
+        }
     }
     (!defs.is_empty()).then_some(Value::Array(defs))
 }
@@ -1920,10 +1937,10 @@ async fn run_compaction(
     result
 }
 
-/// The main argument of a tool call for display (query, URL, or file name).
+/// The main argument of a tool call for display (query, URL, file name, or language).
 fn tool_input(arguments: &str) -> String {
     let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
-    ["query", "url", "name"]
+    ["query", "url", "name", "language"]
         .iter()
         .find_map(|k| v[*k].as_str().map(str::to_string))
         .unwrap_or_default()

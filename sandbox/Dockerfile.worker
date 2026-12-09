@@ -1,0 +1,46 @@
+FROM python:3.12-slim-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    MPLBACKEND=Agg \
+    HOME=/tmp \
+    XDG_CONFIG_HOME=/tmp/.config \
+    XDG_CACHE_HOME=/tmp/.cache
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libreoffice-writer-nogui \
+      libreoffice-calc-nogui \
+      pandoc \
+      poppler-utils \
+      ffmpeg \
+      imagemagick \
+      fonts-dejavu-core \
+      fonts-liberation \
+      jq \
+      zip \
+      unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir \
+      numpy \
+      pandas \
+      matplotlib \
+      pillow \
+      openpyxl \
+      python-docx \
+      python-pptx \
+      pypdf \
+      pymupdf \
+      reportlab \
+      beautifulsoup4 \
+      lxml \
+      tabulate \
+      scipy
+
+RUN useradd -m -u 1000 -s /bin/bash sandbox && \
+    mkdir -p /work && chown 1000:1000 /work
+
+USER sandbox
+WORKDIR /work

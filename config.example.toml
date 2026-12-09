@@ -36,6 +36,8 @@ fetch_timeout_secs = 20                       # per page
 fetch_max_bytes = 3000000                     # download limit per page
 fetch_chars = 15000                           # characters of page text passed to the model per fetch
 max_rounds = 6                                # tool rounds per reply before the model must answer (1-20)
+# sandbox_url = "http://10.17.17.29:8099"     # kutup-sandbox isolated code runner (key: KUTUP_AI_CHAT_SANDBOX_KEY)
+# sandbox_timeout_secs = 30                   # default per-run timeout in seconds (1-90)
 
 [compaction]                                  # summarizing the older part of long chats
 auto = true                                   # compact before a message would overflow the context window

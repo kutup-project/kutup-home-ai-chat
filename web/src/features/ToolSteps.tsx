@@ -33,6 +33,7 @@ function stepText(s: LiveStep, t: (k: string, o?: Record<string, unknown>) => st
   if (s.name === 'search_files') return t(s.pending ? 'files.toolSearching' : 'files.toolSearched', { query: s.input })
   if (s.name === 'write_file') return t(s.pending ? 'files.toolWriting' : 'files.toolWritten', { name: s.input })
   if (s.name === 'edit_file') return t(s.pending ? 'files.toolEditing' : 'files.toolEdited', { name: s.input })
+  if (s.name === 'run_code') return t(s.pending ? 'files.toolRunningCode' : 'files.toolRanCode', { lang: s.input || 'python' })
   return t(s.pending ? 'tools.using' : 'tools.used', { name: s.name })
 }
 
