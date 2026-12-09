@@ -1,6 +1,6 @@
 # Architecture & Roadmap: Files, Artifacts, Projects, and Code Runner
 
-> **Status:** Architecture finalized (2026-12-08). Implementing phase by phase, starting with **Phase 1**.
+> **Status:** Phases 1, 2, and 3 implemented and deployed (2026-12-09). Phase 4 (`kutup-home-drive`) deferred until Drive OIDC access-token support is ready.
 
 ## Summary
 
@@ -79,6 +79,7 @@ max_inline_image_bytes = 5242880       # 5 MiB per vision image sent to upstream
 - Runs inside a dedicated VM (`tools01` Alpine VM on `pve02` with `bwrap`+`seccomp`+cgroups v2, or a KVM VM on `cachy-01`/`pve01`).
 - Stateless per run: copies requested files into a temp workspace, runs Python/bash (`numpy`, `pandas`, `matplotlib`, `openpyxl`, `python-docx`, `pypdf`, `pandoc`, `libreoffice-writer`/`pdf`, `ffmpeg`, `imagemagick`) with no network (`30s`, `512 MB` RAM, `100 MB` disk), saves new/modified files back as new versions, and passes generated PNG/SVG charts back to the model via `Outcome.images`.
 
-## Phase 4: Kutup Home Drive Backend
+## Phase 4: Kutup Home Drive Backend (Deferred)
+- Deferred until `kutup-home-drive` finishes its client-only OnlyOffice editor PRs and adds OIDC access-token auth from `kutup-home-account` (per `drive01` coordination 2026-12-09).
 - Implement `DriveFileStore` for `FileStore` trait using the user's Kutup Home Account OIDC token.
 - Attach existing Drive files, save generated artifacts to Drive, and link Drive folders to Projects.
