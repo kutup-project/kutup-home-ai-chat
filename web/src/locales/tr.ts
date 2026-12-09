@@ -348,6 +348,7 @@ export const tr: Messages = {
     file_empty: 'Dosya boş.',
     file_too_large: 'Dosya izin verilen en büyük boyutu aşıyor.',
     file_quota_exceeded: 'Dosya depolama kotanız doldu.',
+    file_app_quota_exceeded: 'Sunucu dosya depolama kotası doldu.',
     file_not_found: 'Dosya bulunamadı.',
     invalid_project_name: 'Proje adı 1–{{max}} karakter olmalı.',
     project_instructions_too_long: 'Proje yönergeleri en fazla {{max}} karakter olabilir.',
@@ -406,6 +407,8 @@ export const tr: Messages = {
     toolEdited: '{{name}} düzenlendi',
     toolRunningCode: 'Korumalı ortamda {{lang}} çalıştırılıyor…',
     toolRanCode: 'Korumalı ortamda {{lang}} çalıştırıldı',
+    toolConverting: '{{name}} dönüştürülüyor…',
+    toolConverted: '{{name}} dönüştürüldü',
   },
   users: {
     title: 'Kullanıcılar',

@@ -1667,6 +1667,17 @@ async fn generate(
                         break 'rounds;
                     }
                 }
+            } else if c.name == "convert_document"
+                && let (Some(sbx), Some(files)) = (&st.sandbox, &st.files)
+            {
+                let args: Value = serde_json::from_str(&c.arguments).unwrap_or(Value::Null);
+                tokio::select! {
+                    o = sbx.convert_document(files, caller.id, conv.id, conv.project_id, &c.id, &args) => o,
+                    _ = cancel.cancelled() => {
+                        reply.status = "stopped";
+                        break 'rounds;
+                    }
+                }
             } else if crate::files::is_file_tool(&c.name)
                 && let Some(files) = &st.files
             {
@@ -1808,7 +1819,7 @@ fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<V
     if use_files {
         defs.extend(crate::files::FileService::tool_definitions());
         if st.sandbox.is_some() {
-            defs.push(crate::sandbox::SandboxClient::tool_definition());
+            defs.extend(crate::sandbox::SandboxClient::tool_definitions());
         }
     }
     (!defs.is_empty()).then_some(Value::Array(defs))

@@ -171,6 +171,13 @@ impl FileService {
                 "user file storage quota exceeded",
             ));
         }
+        let total = self.total_used_bytes().await?;
+        if total.saturating_add(size as u64) > self.cfg.max_total_bytes {
+            return Err(ApiError::bad(
+                "file_app_quota_exceeded",
+                "application file storage quota exceeded",
+            ));
+        }
         Ok(())
     }
 
@@ -209,19 +216,7 @@ impl FileService {
         if bytes.is_empty() {
             return Err(ApiError::bad("file_empty", "file is empty"));
         }
-        if bytes.len() > self.cfg.max_file_bytes {
-            return Err(
-                ApiError::bad("file_too_large", "file exceeds the maximum allowed size")
-                    .param("max", self.cfg.max_file_bytes as i64),
-            );
-        }
-        let used = self.user_used_bytes(user_id).await?;
-        if used.saturating_add(bytes.len() as u64) > self.cfg.max_user_bytes {
-            return Err(ApiError::bad(
-                "file_quota_exceeded",
-                "user file storage quota exceeded",
-            ));
-        }
+        self.check_quotas(user_id, bytes.len()).await?;
 
         let mime = mime_override
             .map(str::trim)
@@ -578,6 +573,17 @@ impl FileService {
         )
         .bind(user_id)
         .bind(user_id)
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(row.get::<i64, _>("total").max(0) as u64)
+    }
+
+    async fn total_used_bytes(&self) -> ApiResult<u64> {
+        let row = sqlx::query(
+            "SELECT
+                COALESCE((SELECT SUM(size_bytes) FROM file_versions), 0)
+                + COALESCE((SELECT SUM(size_bytes) FROM project_files), 0) AS total",
+        )
         .fetch_one(&self.pool)
         .await?;
         Ok(row.get::<i64, _>("total").max(0) as u64)

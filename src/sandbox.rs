@@ -79,38 +79,184 @@ impl SandboxClient {
         })))
     }
 
-    pub fn tool_definition() -> Value {
-        json!({
-            "type": "function",
-            "function": {
-                "name": "run_code",
-                "description": "Execute Python or bash inside an isolated, offline sandbox pre-installed with numpy, pandas, matplotlib, pillow, openpyxl, python-docx, python-pptx, pypdf, pymupdf, reportlab, pandoc, libreoffice, ffmpeg, and imagemagick. Use to create new documents from scratch (.docx, .xlsx, .pptx, .pdf, charts/images), convert between document formats (e.g. .docx to .pdf), edit binary Office/PDF files, or run data analysis. Chat and project files are placed in /work; any new or modified files written to /work are automatically saved back to the chat as downloadable artifacts.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "language": {
-                            "type": "string",
-                            "enum": ["python", "bash"],
-                            "description": "Execution language (default: python)"
+    pub fn tool_definitions() -> Vec<Value> {
+        vec![
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "run_code",
+                    "description": "Execute Python or bash inside an isolated, offline sandbox pre-installed with typst, pandoc, numpy, pandas, scipy, matplotlib, pillow, openpyxl, python-docx, python-pptx, pypdf, pymupdf, reportlab, ffmpeg, and imagemagick. Use to create new documents from scratch (.docx, .xlsx, .pptx, .pdf via typst/reportlab, charts/images), edit binary files, or run data analysis. Chat and project files are placed in /work; any new or modified files written to /work are automatically saved back to the chat as downloadable artifacts.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "language": {
+                                "type": "string",
+                                "enum": ["python", "bash"],
+                                "description": "Execution language (default: python)"
+                            },
+                            "code": {
+                                "type": "string",
+                                "description": "Python or bash script to execute in /work"
+                            },
+                            "input_files": {
+                                "type": "array",
+                                "items": { "type": "string" },
+                                "description": "Optional list of file names to copy into /work (defaults to all chat & project files)"
+                            },
+                            "timeout_secs": {
+                                "type": "integer",
+                                "description": "Optional timeout in seconds (1-90, default 30)"
+                            }
                         },
-                        "code": {
-                            "type": "string",
-                            "description": "Python or bash script to execute in /work"
-                        },
-                        "input_files": {
-                            "type": "array",
-                            "items": { "type": "string" },
-                            "description": "Optional list of file names to copy into /work (defaults to all chat & project files)"
-                        },
-                        "timeout_secs": {
-                            "type": "integer",
-                            "description": "Optional timeout in seconds (1-90, default 30)"
-                        }
-                    },
-                    "required": ["code"]
+                        "required": ["code"]
+                    }
                 }
+            }),
+            json!({
+                "type": "function",
+                "function": {
+                    "name": "convert_document",
+                    "description": "Convert an Office or document file (.docx, .doc, .xlsx, .xls, .pptx, .ppt, .odt, .ods, .odp, .rtf, .html) to PDF (or docx/xlsx/pptx/odt/txt) using the shared offline LibreOffice renderer. Saves the converted file back to the chat as a downloadable artifact.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string", "description": "Exact file name in this chat or project" },
+                            "to": {
+                                "type": "string",
+                                "enum": ["pdf", "docx", "xlsx", "pptx", "odt", "txt"],
+                                "description": "Target format (default: pdf)"
+                            }
+                        },
+                        "required": ["name"]
+                    }
+                }
+            }),
+        ]
+    }
+
+    pub async fn convert_document(
+        &self,
+        files: &FileService,
+        user_id: i64,
+        conv_id: i64,
+        project_id: Option<i64>,
+        call_id: &str,
+        args: &Value,
+    ) -> (Outcome, bool) {
+        let Some(fname) = args["name"].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            return (
+                err_outcome_named(call_id, "convert_document", "", "missing required parameter 'name'"),
+                false,
+            );
+        };
+        let to = args["to"]
+            .as_str()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| matches!(s.as_str(), "pdf" | "docx" | "xlsx" | "pptx" | "odt" | "txt"))
+            .unwrap_or_else(|| "pdf".to_string());
+
+        let mut filter = HashSet::new();
+        filter.insert(fname.to_string());
+        let found = self
+            .gather_workspace_files(files, user_id, conv_id, project_id, Some(&filter))
+            .await;
+        let Some(src) = found.into_iter().next() else {
+            return (
+                err_outcome_named(call_id, "convert_document", fname, &format!("file '{fname}' not found")),
+                false,
+            );
+        };
+
+        let mut req = self
+            .http
+            .post(format!("{}/convert", self.url))
+            .json(&json!({
+                "name": src.name,
+                "content_b64": src.content_b64,
+                "to": to,
+            }));
+        if let Some(ref k) = self.key {
+            req = req.bearer_auth(k);
+        }
+
+        let resp = match req.send().await {
+            Ok(r) => r,
+            Err(e) => {
+                return (
+                    err_outcome_named(call_id, "convert_document", fname, &format!("converter unreachable: {e}")),
+                    false,
+                );
             }
-        })
+        };
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return (
+                err_outcome_named(
+                    call_id,
+                    "convert_document",
+                    fname,
+                    &format!("converter HTTP {status}: {}", text.chars().take(200).collect::<String>()),
+                ),
+                false,
+            );
+        }
+        let res: RunResponse = match resp.json().await {
+            Ok(r) => r,
+            Err(e) => {
+                return (
+                    err_outcome_named(call_id, "convert_document", fname, &format!("invalid converter response: {e}")),
+                    false,
+                );
+            }
+        };
+        if !res.ok || res.files.is_empty() {
+            let msg = if !res.stderr.trim().is_empty() {
+                res.stderr.trim().chars().take(300).collect::<String>()
+            } else {
+                format!("conversion failed (exit {})", res.exit_code)
+            };
+            return (err_outcome_named(call_id, "convert_document", fname, &msg), false);
+        }
+
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let mut saved_notes = Vec::new();
+        for out_f in res.files {
+            let Ok(bytes) = b64.decode(&out_f.content_b64) else {
+                continue;
+            };
+            if let Ok(summary) = files
+                .save_version(user_id, conv_id, &out_f.name, &bytes, None, "sandbox")
+                .await
+            {
+                saved_notes.push(format!(
+                    "- {} (v{}, {}, {} bytes)",
+                    summary.name, summary.version, summary.mime_type, summary.size_bytes
+                ));
+            }
+        }
+        let changed = !saved_notes.is_empty();
+        (
+            Outcome {
+                for_model: format!(
+                    "Converted '{}' to {} ({} ms). Saved:\n{}",
+                    fname,
+                    to,
+                    res.duration_ms,
+                    saved_notes.join("\n")
+                ),
+                step: ToolStep {
+                    id: call_id.to_string(),
+                    name: "convert_document".into(),
+                    input: format!("{fname} → {to}"),
+                    ok: changed,
+                    summary: format!("→ {to} ({} ms)", res.duration_ms),
+                    sources: Vec::new(),
+                },
+                images: Vec::new(),
+            },
+            changed,
+        )
     }
 
     pub async fn run_code(
@@ -364,11 +510,15 @@ impl SandboxClient {
 }
 
 fn err_outcome(call_id: &str, input: &str, msg: &str) -> Outcome {
+    err_outcome_named(call_id, "run_code", input, msg)
+}
+
+fn err_outcome_named(call_id: &str, name: &str, input: &str, msg: &str) -> Outcome {
     Outcome {
         for_model: format!("Error: {msg}"),
         step: ToolStep {
             id: call_id.to_string(),
-            name: "run_code".into(),
+            name: name.to_string(),
             input: input.to_string(),
             ok: false,
             summary: msg.chars().take(120).collect(),

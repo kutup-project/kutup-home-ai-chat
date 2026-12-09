@@ -351,6 +351,7 @@ export const en = {
     file_empty: 'The file is empty.',
     file_too_large: 'The file exceeds the maximum allowed size.',
     file_quota_exceeded: 'Your file storage quota is full.',
+    file_app_quota_exceeded: 'The server file storage quota is full.',
     file_not_found: 'File not found.',
     invalid_project_name: 'The project name must be 1–{{max}} characters.',
     project_instructions_too_long: 'Project instructions are limited to {{max}} characters.',
@@ -409,6 +410,8 @@ export const en = {
     toolEdited: 'Edited {{name}}',
     toolRunningCode: 'Running {{lang}} in sandbox…',
     toolRanCode: 'Ran {{lang}} in sandbox',
+    toolConverting: 'Converting {{name}}…',
+    toolConverted: 'Converted {{name}}',
   },
   users: {
     title: 'Users',

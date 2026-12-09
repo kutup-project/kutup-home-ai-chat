@@ -136,6 +136,8 @@ pub struct Files {
     pub max_file_bytes: usize,
     /// Maximum total bytes stored across all files for one user.
     pub max_user_bytes: u64,
+    /// Maximum total bytes stored across the entire application.
+    pub max_total_bytes: u64,
     /// Maximum size of an uploaded image inlined as `image_url` to the model.
     pub max_inline_image_bytes: usize,
 }
@@ -145,7 +147,8 @@ impl Default for Files {
         Self {
             dir: None,
             max_file_bytes: 50 * 1024 * 1024,
-            max_user_bytes: 2 * 1024 * 1024 * 1024,
+            max_user_bytes: 10 * 1024 * 1024 * 1024,
+            max_total_bytes: 100 * 1024 * 1024 * 1024,
             max_inline_image_bytes: 5 * 1024 * 1024,
         }
     }
