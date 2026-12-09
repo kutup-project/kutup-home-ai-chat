@@ -84,7 +84,7 @@ impl SandboxClient {
             "type": "function",
             "function": {
                 "name": "run_code",
-                "description": "Execute Python or bash inside an isolated, offline sandbox pre-installed with numpy, pandas, matplotlib, pillow, openpyxl, python-docx, python-pptx, pypdf, pymupdf, reportlab, pandoc, libreoffice, ffmpeg, and imagemagick. Use for converting binary documents (e.g. .docx to .pdf, .xlsx analysis), editing binary Office/PDF files, generating charts/images, or running computations. Chat and project files are placed in /work; any new or modified files written to /work are automatically saved back to the chat as downloadable artifacts.",
+                "description": "Execute Python or bash inside an isolated, offline sandbox pre-installed with numpy, pandas, matplotlib, pillow, openpyxl, python-docx, python-pptx, pypdf, pymupdf, reportlab, pandoc, libreoffice, ffmpeg, and imagemagick. Use to create new documents from scratch (.docx, .xlsx, .pptx, .pdf, charts/images), convert between document formats (e.g. .docx to .pdf), edit binary Office/PDF files, or run data analysis. Chat and project files are placed in /work; any new or modified files written to /work are automatically saved back to the chat as downloadable artifacts.",
                 "parameters": {
                     "type": "object",
                     "properties": {

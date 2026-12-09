@@ -88,9 +88,11 @@ instead of pasting huge files into chat.
 
 const SANDBOX_TOOL: &str = "\
 - You also have run_code (isolated offline Python/bash with libreoffice, pandoc, python-docx, \
-openpyxl, pypdf, pymupdf, reportlab, pandas, matplotlib, ffmpeg, imagemagick). Use it to convert \
-documents (e.g. .docx to .pdf), edit binary Office/PDF files, analyze spreadsheets, or generate \
-charts/images. Any files written to /work are automatically saved as downloadable chat artifacts.";
+openpyxl, python-pptx, pypdf, pymupdf, reportlab, pandas, matplotlib, ffmpeg, imagemagick). Use it \
+whenever the user asks to create new binary documents from scratch (Word .docx, Excel .xlsx, \
+PowerPoint .pptx, PDF .pdf, charts/images), convert between formats (e.g. .docx to .pdf), edit \
+uploaded Office/PDF files, or run data analysis. Any files written to /work are automatically saved \
+as downloadable chat artifacts.";
 
 const SAFETY: &str = "\
 ## Safety
