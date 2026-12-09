@@ -107,6 +107,21 @@ pub fn router(st: AppState) -> Router {
         )
         .route("/files/{public_id}", get(get_file).delete(delete_file))
         .route("/files/{public_id}/versions", get(list_file_versions))
+        .route("/projects", get(list_projects).post(create_project))
+        .route(
+            "/projects/{id}",
+            get(get_project).patch(update_project).delete(delete_project),
+        )
+        .route(
+            "/projects/{id}/files",
+            get(list_project_files)
+                .post(upload_project_files)
+                .layer(DefaultBodyLimit::max(60 * 1024 * 1024)),
+        )
+        .route(
+            "/project-files/{public_id}",
+            get(get_project_file).delete(delete_project_file),
+        )
         .nest("/admin", crate::admin::routes())
         .fallback(|| async { ApiError::NotFound })
         .layer(SetResponseHeaderLayer::if_not_present(
@@ -472,6 +487,7 @@ struct CreateBody {
     title: Option<String>,
     model: Option<String>,
     system_prompt: Option<String>,
+    project_id: Option<String>,
 }
 
 async fn create_conversation(
@@ -486,12 +502,21 @@ async fn create_conversation(
     };
     check_model(&model)?;
     let prompt = clean_prompt(b.system_prompt)?;
-    let conv = db::create_conversation(
+    let project_id = match b.project_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(pid) => Some(
+            crate::projects::project_id_for_user(&st.pool, u.user.id, pid)
+                .await?
+                .ok_or_else(|| ApiError::bad("project_not_found", "project not found"))?,
+        ),
+        None => None,
+    };
+    let conv = db::create_conversation_in_project(
         &st.pool,
         u.user.id,
         &title,
         &model,
         prompt.as_deref(),
+        project_id,
         now(),
     )
     .await?;
@@ -519,7 +544,7 @@ async fn get_conversation(
     );
     let tools_on = st.tools.enabled();
     // the system prompt minus its tools section is "system"; the section plus definitions is "tools"
-    let full = system_prompt(&st, &conv, tools_on);
+    let full = system_prompt(&st, u.user.id, &conv, tools_on).await;
     let note = crate::prompt::tools_section(tools_on, st.tools.pdf_enabled());
     let base = full.replacen(&note, "", 1);
     let defs = if tools_on {
@@ -564,6 +589,9 @@ struct UpdateBody {
     /// absent = unchanged, null or "" = back to the default prompt
     #[serde(default, deserialize_with = "double_option")]
     system_prompt: Option<Option<String>>,
+    /// absent = unchanged, null or "" = remove from project
+    #[serde(default, deserialize_with = "double_option")]
+    project_id: Option<Option<String>>,
 }
 
 async fn update_conversation(
@@ -581,7 +609,7 @@ async fn update_conversation(
         None => None,
         Some(p) => Some(clean_prompt(p)?),
     };
-    let conv = db::update_conversation(
+    let mut conv = db::update_conversation(
         &st.pool,
         u.user.id,
         id,
@@ -591,6 +619,19 @@ async fn update_conversation(
     )
     .await?
     .ok_or(ApiError::NotFound)?;
+    if let Some(proj_opt) = b.project_id {
+        let proj_id = match proj_opt.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            Some(pub_id) => Some(
+                crate::projects::project_id_for_user(&st.pool, u.user.id, pub_id)
+                    .await?
+                    .ok_or_else(|| ApiError::bad("project_not_found", "project not found"))?,
+            ),
+            None => None,
+        };
+        conv = db::set_conversation_project(&st.pool, u.user.id, id, proj_id)
+            .await?
+            .ok_or(ApiError::NotFound)?;
+    }
     Ok(Json(conv))
 }
 
@@ -756,6 +797,185 @@ async fn delete_file(
 ) -> ApiResult<StatusCode> {
     let files = require_files(&st)?;
     files.delete_file(u.user.id, &public_id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// --- projects ---
+
+async fn project_id(st: &AppState, u: &CurrentUser, public_id: &str) -> ApiResult<i64> {
+    crate::projects::project_id_for_user(&st.pool, u.user.id, public_id)
+        .await?
+        .ok_or(ApiError::NotFound)
+}
+
+async fn list_projects(
+    u: CurrentUser,
+    State(st): State<AppState>,
+) -> ApiResult<Json<Vec<crate::projects::Project>>> {
+    Ok(Json(crate::projects::list_projects(&st.pool, u.user.id).await?))
+}
+
+#[derive(Deserialize)]
+struct ProjectCreateBody {
+    name: String,
+    instructions: Option<String>,
+}
+
+async fn create_project(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Json(b): Json<ProjectCreateBody>,
+) -> ApiResult<(StatusCode, Json<crate::projects::Project>)> {
+    let name = crate::projects::clean_name(&b.name)?;
+    let instructions = crate::projects::clean_instructions(b.instructions)?;
+    let p = crate::projects::create_project(&st.pool, u.user.id, &name, instructions.as_deref())
+        .await?;
+    Ok((StatusCode::CREATED, Json(p)))
+}
+
+async fn get_project(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(pid): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let id = project_id(&st, &u, &pid).await?;
+    let project = crate::projects::get_project(&st.pool, u.user.id, id)
+        .await?
+        .ok_or(ApiError::NotFound)?;
+    let files = crate::projects::list_project_files(&st.pool, u.user.id, id).await?;
+    let conversations = db::list_project_conversations(&st.pool, u.user.id, id).await?;
+    Ok(Json(json!({
+        "project": project,
+        "files": files,
+        "conversations": conversations,
+    })))
+}
+
+#[derive(Deserialize)]
+struct ProjectUpdateBody {
+    name: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    instructions: Option<Option<String>>,
+}
+
+async fn update_project(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(pid): Path<String>,
+    Json(b): Json<ProjectUpdateBody>,
+) -> ApiResult<Json<crate::projects::Project>> {
+    let id = project_id(&st, &u, &pid).await?;
+    let name = b.name.as_deref().map(crate::projects::clean_name).transpose()?;
+    let instructions = match b.instructions {
+        None => None,
+        Some(v) => Some(crate::projects::clean_instructions(v)?),
+    };
+    let p = crate::projects::update_project(
+        &st.pool,
+        u.user.id,
+        id,
+        name.as_deref(),
+        instructions.as_ref().map(|v| v.as_deref()),
+    )
+    .await?
+    .ok_or(ApiError::NotFound)?;
+    Ok(Json(p))
+}
+
+async fn delete_project(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(pid): Path<String>,
+) -> ApiResult<StatusCode> {
+    let id = project_id(&st, &u, &pid).await?;
+    if !crate::projects::delete_project(&st.pool, st.files.as_deref(), u.user.id, id).await? {
+        return Err(ApiError::NotFound);
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_project_files(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(pid): Path<String>,
+) -> ApiResult<Json<Vec<crate::projects::ProjectFile>>> {
+    let id = project_id(&st, &u, &pid).await?;
+    Ok(Json(
+        crate::projects::list_project_files(&st.pool, u.user.id, id).await?,
+    ))
+}
+
+async fn upload_project_files(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(pid): Path<String>,
+    mut multipart: Multipart,
+) -> ApiResult<(StatusCode, Json<Vec<crate::projects::ProjectFile>>)> {
+    let files = require_files(&st)?;
+    let id = project_id(&st, &u, &pid).await?;
+    let mut saved = Vec::new();
+    while let Some(field) = multipart
+        .next_field()
+        .await
+        .map_err(|e| ApiError::bad("file_upload_invalid", format!("invalid multipart upload: {e}")))?
+    {
+        let raw_name = field.file_name().unwrap_or("upload.bin").to_string();
+        let mime = field.content_type().map(str::to_string);
+        let bytes = field
+            .bytes()
+            .await
+            .map_err(|e| ApiError::bad("file_upload_invalid", format!("failed reading upload: {e}")))?;
+        let pf = crate::projects::save_project_file(
+            files,
+            u.user.id,
+            id,
+            &raw_name,
+            &bytes,
+            mime.as_deref(),
+        )
+        .await?;
+        saved.push(pf);
+    }
+    if saved.is_empty() {
+        return Err(ApiError::bad("file_empty", "no files were uploaded"));
+    }
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+async fn get_project_file(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(public_id): Path<String>,
+    Query(q): Query<FileQuery>,
+) -> ApiResult<Response> {
+    let files = require_files(&st)?;
+    let (name, mime, bytes) =
+        crate::projects::read_project_file_bytes(files, u.user.id, &public_id).await?;
+    let safe_disp_name = name.replace(['"', '\\', '\r', '\n'], "_");
+    let disposition = if q.download.unwrap_or(0) != 0 {
+        format!("attachment; filename=\"{safe_disp_name}\"")
+    } else {
+        format!("inline; filename=\"{safe_disp_name}\"")
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, mime),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+            (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
+        ],
+        bytes,
+    )
+        .into_response())
+}
+
+async fn delete_project_file(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(public_id): Path<String>,
+) -> ApiResult<StatusCode> {
+    let files = require_files(&st)?;
+    crate::projects::delete_project_file(files, u.user.id, &public_id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1064,7 +1284,7 @@ async fn compact_conversation(
         id,
     };
     let history = db::messages(&st.pool, id).await?;
-    let system = system_prompt(&st, &conv, st.tools.enabled());
+    let system = system_prompt(&st, u.user.id, &conv, st.tools.enabled()).await;
     let budget = crate::compaction::budget(
         &st.cfg.upstream,
         &st.cfg.compaction,
@@ -1157,7 +1377,7 @@ async fn generate(
     let any_tools = use_web_tools || use_file_tools;
     let tool_defs = combined_tool_defs(&st, use_web_tools, use_file_tools);
 
-    let system = system_prompt(&st, &conv, use_web_tools);
+    let system = system_prompt(&st, caller.id, &conv, use_web_tools).await;
     let budget = crate::compaction::budget(
         &st.cfg.upstream,
         &st.cfg.compaction,
@@ -1439,7 +1659,7 @@ async fn generate(
             {
                 let args: Value = serde_json::from_str(&c.arguments).unwrap_or(Value::Null);
                 tokio::select! {
-                    o = files.run_tool(caller.id, conv.id, &c.id, &c.name, &args) => o,
+                    o = files.run_tool(caller.id, conv.id, conv.project_id, &c.id, &c.name, &args) => o,
                     _ = cancel.cancelled() => {
                         reply.status = "stopped";
                         break 'rounds;
@@ -1539,15 +1759,29 @@ pub fn remember_context_lengths(st: &AppState, list: &[(String, Option<i64>)]) {
     }
 }
 
-/// The system prompt a reply is generated with (conversation prompt or default, plus the tool note).
-fn system_prompt(st: &AppState, conv: &Conversation, use_tools: bool) -> String {
+/// The system prompt a reply is generated with (conversation prompt or default, plus project context & tool note).
+async fn system_prompt(st: &AppState, user_id: i64, conv: &Conversation, use_tools: bool) -> String {
+    let project_block = match conv.project_id {
+        Some(pid) => crate::projects::project_prompt_block(&st.pool, user_id, pid).await,
+        None => None,
+    };
+    let custom = [
+        custom_prompt(st, conv),
+        project_block.unwrap_or_default(),
+    ]
+    .into_iter()
+    .map(|s| s.trim().to_string())
+    .filter(|s| !s.is_empty())
+    .collect::<Vec<_>>()
+    .join("\n\n");
+
     crate::prompt::build(
         &conv.model,
         &today(),
         use_tools,
         st.tools.pdf_enabled(),
         st.files.is_some(),
-        &custom_prompt(st, conv),
+        &custom,
     )
 }
 

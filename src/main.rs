@@ -27,6 +27,7 @@ mod i18n;
 mod kutup_tests;
 mod limits;
 mod llm;
+mod projects;
 mod prompt;
 mod search;
 mod tools;

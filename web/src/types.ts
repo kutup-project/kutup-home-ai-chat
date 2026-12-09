@@ -22,8 +22,37 @@ export interface Conversation {
   title: string
   model: string
   system_prompt: string | null
+  project_id?: string | null
+  project_name?: string | null
   created_at: number
   updated_at: number
+}
+
+export interface Project {
+  id: string
+  name: string
+  instructions: string | null
+  file_count: number
+  conversation_count: number
+  created_at: number
+  updated_at: number
+}
+
+export interface ProjectFile {
+  id: string
+  name: string
+  mime_type: string
+  size_bytes: number
+  is_image: boolean
+  is_text: boolean
+  created_at: number
+  updated_at: number
+}
+
+export interface ProjectDetail {
+  project: Project
+  files: ProjectFile[]
+  conversations: Conversation[]
 }
 
 export type MessageStatus = 'done' | 'stopped' | 'error'

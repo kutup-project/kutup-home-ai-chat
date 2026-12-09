@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { Navigate, Route, Routes, useMatch, useNavigate, useSearchParams } from 'react-router-dom'
-import { Inbox, MessageSquare, Search, Settings, SquarePen, Users } from 'lucide-react'
+import { FolderKanban, Inbox, MessageSquare, Search, Settings, SquarePen, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api } from './api'
 import { FeedbackButton } from './features/Feedback'
@@ -9,6 +9,7 @@ import { FeedbackPage } from './pages/FeedbackPage'
 import { ChatsPage } from './pages/ChatsPage'
 import { ConversationList } from './features/ConversationList'
 import { LoginPage } from './pages/LoginPage'
+import { ProjectsPage } from './pages/ProjectsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { UsersPage } from './pages/UsersPage'
 import type { Conversation, Me } from './types'
@@ -133,6 +134,7 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
         nav={
           <>
             <SidebarNavLink to="/" end icon={<MessageSquare />} label={t('nav.chats')} />
+            <SidebarNavLink to="/projects" icon={<FolderKanban />} label={t('nav.projects')} />
             {me.user.is_admin ? <SidebarNavLink to="/users" icon={<Users />} label={t('nav.users')} /> : null}
             {me.user.is_admin ? <SidebarNavLink to="/feedback" icon={<Inbox />} label={t('nav.feedback')} /> : null}
             <SidebarNavLink to="/settings" icon={<Settings />} label={t('nav.settings')} />
@@ -158,6 +160,8 @@ function ChatShell({ onSignedOut }: { onSignedOut: () => void }) {
         <Routes>
           <Route path="/" element={<ChatsPage />} />
           <Route path="/c/:id" element={<ChatsPage />} />
+          <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/p/:id" element={<ProjectsPage />} />
           <Route path="/settings" element={<SettingsPage onSignOut={signOut} />} />
           <Route path="/users" element={me.user.is_admin ? <UsersPage /> : <Navigate to="/" replace />} />
           <Route path="/feedback" element={me.user.is_admin ? <FeedbackPage /> : <Navigate to="/" replace />} />

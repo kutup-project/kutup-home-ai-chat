@@ -326,6 +326,12 @@ pub struct Conversation {
     pub title: String,
     pub model: String,
     pub system_prompt: Option<String>,
+    #[serde(skip)]
+    pub project_id: Option<i64>,
+    #[serde(rename = "project_id", skip_serializing_if = "Option::is_none")]
+    pub project_public_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_name: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -372,9 +378,13 @@ pub struct NewReply {
     pub context_tokens: Option<i64>,
 }
 
-macro_rules! conv_cols {
+macro_rules! conv_select {
     () => {
-        "id, public_id, title, model, system_prompt, created_at, updated_at"
+        "SELECT c.id, c.public_id, c.title, c.model, c.system_prompt,
+                c.project_id, p.public_id AS project_public_id, p.name AS project_name,
+                c.created_at, c.updated_at
+         FROM conversations c
+         LEFT JOIN projects p ON p.id = c.project_id"
     };
 }
 macro_rules! msg_cols {
@@ -388,11 +398,25 @@ pub async fn list_conversations(
     user_id: i64,
 ) -> sqlx::Result<Vec<Conversation>> {
     sqlx::query_as(concat!(
-        "SELECT ",
-        conv_cols!(),
-        " FROM conversations WHERE user_id = ? ORDER BY updated_at DESC, id DESC"
+        conv_select!(),
+        " WHERE c.user_id = ? ORDER BY c.updated_at DESC, c.id DESC"
     ))
     .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+pub async fn list_project_conversations(
+    pool: &SqlitePool,
+    user_id: i64,
+    project_id: i64,
+) -> sqlx::Result<Vec<Conversation>> {
+    sqlx::query_as(concat!(
+        conv_select!(),
+        " WHERE c.user_id = ? AND c.project_id = ? ORDER BY c.updated_at DESC, c.id DESC"
+    ))
+    .bind(user_id)
+    .bind(project_id)
     .fetch_all(pool)
     .await
 }
@@ -403,9 +427,8 @@ pub async fn get_conversation(
     id: i64,
 ) -> sqlx::Result<Option<Conversation>> {
     sqlx::query_as(concat!(
-        "SELECT ",
-        conv_cols!(),
-        " FROM conversations WHERE id = ? AND user_id = ?"
+        conv_select!(),
+        " WHERE c.id = ? AND c.user_id = ?"
     ))
     .bind(id)
     .bind(user_id)
@@ -436,19 +459,53 @@ pub async fn create_conversation(
     system_prompt: Option<&str>,
     now: i64,
 ) -> sqlx::Result<Conversation> {
-    sqlx::query_as(concat!(
-        "INSERT INTO conversations (public_id, user_id, title, model, system_prompt, created_at, updated_at)
-         VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?) RETURNING ",
-        conv_cols!()
-    ))
+    create_conversation_in_project(pool, user_id, title, model, system_prompt, None, now).await
+}
+
+pub async fn create_conversation_in_project(
+    pool: &SqlitePool,
+    user_id: i64,
+    title: &str,
+    model: &str,
+    system_prompt: Option<&str>,
+    project_id: Option<i64>,
+    now: i64,
+) -> sqlx::Result<Conversation> {
+    let res = sqlx::query(
+        "INSERT INTO conversations (public_id, user_id, title, model, system_prompt, project_id, created_at, updated_at)
+         VALUES (lower(hex(randomblob(8))), ?, ?, ?, ?, ?, ?, ?)",
+    )
     .bind(user_id)
     .bind(title)
     .bind(model)
     .bind(system_prompt)
+    .bind(project_id)
     .bind(now)
     .bind(now)
-    .fetch_one(pool)
-    .await
+    .execute(pool)
+    .await?;
+    sqlx::query_as(concat!(conv_select!(), " WHERE c.id = ?"))
+        .bind(res.last_insert_rowid())
+        .fetch_one(pool)
+        .await
+}
+
+pub async fn set_conversation_project(
+    pool: &SqlitePool,
+    user_id: i64,
+    id: i64,
+    project_id: Option<i64>,
+) -> sqlx::Result<Option<Conversation>> {
+    let res = sqlx::query("UPDATE conversations SET project_id = ? WHERE id = ? AND user_id = ?")
+        .bind(project_id)
+        .bind(id)
+        .bind(user_id)
+        .execute(pool)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Ok(None);
+    }
+    get_conversation(pool, user_id, id).await
 }
 
 /// Updates the given fields; `system_prompt: Some(None)` clears it back to the default.
@@ -491,10 +548,10 @@ pub async fn update_conversation(
             .execute(&mut *tx)
             .await?;
     }
-    let conv = sqlx::query_as(concat!("SELECT ", conv_cols!(), " FROM conversations WHERE id = ?"))
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await?;
+    let conv = sqlx::query_as(concat!(conv_select!(), " WHERE c.id = ?"))
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
     tx.commit().await?;
     Ok(conv)
 }

@@ -153,6 +153,47 @@ impl FileService {
         })))
     }
 
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    pub async fn check_quotas(&self, user_id: i64, size: usize) -> ApiResult<()> {
+        if size > self.cfg.max_file_bytes {
+            return Err(
+                ApiError::bad("file_too_large", "file exceeds the maximum allowed size")
+                    .param("max", self.cfg.max_file_bytes as i64),
+            );
+        }
+        let used = self.user_used_bytes(user_id).await?;
+        if used.saturating_add(size as u64) > self.cfg.max_user_bytes {
+            return Err(ApiError::bad(
+                "file_quota_exceeded",
+                "user file storage quota exceeded",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn put_blob(&self, rel: &str, bytes: &[u8]) -> ApiResult<()> {
+        self.store.put(rel, bytes).map_err(ApiError::Internal)
+    }
+
+    pub fn get_blob(&self, rel: &str) -> ApiResult<Vec<u8>> {
+        self.store.get(rel).map_err(ApiError::Internal)
+    }
+
+    pub fn delete_blob(&self, rel: &str) {
+        if let Err(e) = self.store.delete_prefix(rel) {
+            warn!("could not delete blob {rel}: {e}");
+        }
+    }
+
+    pub fn delete_storage_prefix(&self, prefix: &str) {
+        if let Err(e) = self.store.delete_prefix(prefix) {
+            warn!("could not delete storage prefix {prefix}: {e}");
+        }
+    }
+
     /// Save a new file or a new version of an existing file in a conversation.
     pub async fn save_version(
         &self,
@@ -529,11 +570,11 @@ impl FileService {
 
     async fn user_used_bytes(&self, user_id: i64) -> ApiResult<u64> {
         let row = sqlx::query(
-            "SELECT COALESCE(SUM(v.size_bytes), 0) AS total
-             FROM file_versions v
-             JOIN files f ON f.id = v.file_id
-             WHERE f.user_id = ?",
+            "SELECT
+                COALESCE((SELECT SUM(v.size_bytes) FROM file_versions v JOIN files f ON f.id = v.file_id WHERE f.user_id = ?), 0)
+                + COALESCE((SELECT SUM(pf.size_bytes) FROM project_files pf WHERE pf.user_id = ?), 0) AS total",
         )
+        .bind(user_id)
         .bind(user_id)
         .fetch_one(&self.pool)
         .await?;
@@ -680,19 +721,31 @@ impl FileService {
         &self,
         user_id: i64,
         conv_id: i64,
+        project_id: Option<i64>,
         call_id: &str,
         name: &str,
         args: &Value,
     ) -> (Outcome, bool) {
         match name {
-            "list_files" => (self.tool_list_files(user_id, conv_id, call_id).await, false),
-            "read_file" => (self.tool_read_file(user_id, conv_id, call_id, args).await, false),
+            "list_files" => (
+                self.tool_list_files(user_id, conv_id, project_id, call_id).await,
+                false,
+            ),
+            "read_file" => (
+                self.tool_read_file(user_id, conv_id, project_id, call_id, args)
+                    .await,
+                false,
+            ),
             "search_files" => (
-                self.tool_search_files(user_id, conv_id, call_id, args).await,
+                self.tool_search_files(user_id, conv_id, project_id, call_id, args)
+                    .await,
                 false,
             ),
             "write_file" => self.tool_write_file(user_id, conv_id, call_id, args).await,
-            "edit_file" => self.tool_edit_file(user_id, conv_id, call_id, args).await,
+            "edit_file" => {
+                self.tool_edit_file(user_id, conv_id, project_id, call_id, args)
+                    .await
+            }
             _ => (
                 Outcome {
                     for_model: format!("unknown file tool: {name}"),
@@ -711,41 +764,72 @@ impl FileService {
         }
     }
 
-    async fn tool_list_files(&self, user_id: i64, conv_id: i64, call_id: &str) -> Outcome {
-        match self.list_conversation_files(user_id, conv_id).await {
-            Ok(files) => {
-                let for_model = if files.is_empty() {
-                    "No files in this chat yet.".to_string()
+    async fn tool_list_files(
+        &self,
+        user_id: i64,
+        conv_id: i64,
+        project_id: Option<i64>,
+        call_id: &str,
+    ) -> Outcome {
+        let chat_files = match self.list_conversation_files(user_id, conv_id).await {
+            Ok(f) => f,
+            Err(_) => return err_outcome(call_id, "list_files", "", "could not list files"),
+        };
+        let proj_files = match project_id {
+            Some(pid) => crate::projects::list_project_files(&self.pool, user_id, pid)
+                .await
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let total = chat_files.len() + proj_files.len();
+        let mut lines = Vec::new();
+        for f in &chat_files {
+            lines.push(format!(
+                "- [chat] {} (v{}, {} bytes, {}, {})",
+                f.name,
+                f.version,
+                f.size_bytes,
+                f.mime_type,
+                if f.is_text {
+                    "readable"
+                } else if f.is_image {
+                    "image"
                 } else {
-                    files
-                        .iter()
-                        .map(|f| {
-                            format!(
-                                "- {} (v{}, {} bytes, {}, {})",
-                                f.name,
-                                f.version,
-                                f.size_bytes,
-                                f.mime_type,
-                                if f.is_text { "readable" } else if f.is_image { "image" } else { "binary" }
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
-                Outcome {
-                    for_model,
-                    step: ToolStep {
-                        id: call_id.to_string(),
-                        name: "list_files".into(),
-                        input: String::new(),
-                        ok: true,
-                        summary: format!("{} file(s)", files.len()),
-                        sources: Vec::new(),
-                    },
-                    images: Vec::new(),
+                    "binary"
                 }
-            }
-            Err(_) => err_outcome(call_id, "list_files", "", "could not list files"),
+            ));
+        }
+        for f in &proj_files {
+            lines.push(format!(
+                "- [project] {} ({} bytes, {}, {})",
+                f.name,
+                f.size_bytes,
+                f.mime_type,
+                if f.is_text {
+                    "readable"
+                } else if f.is_image {
+                    "image"
+                } else {
+                    "binary"
+                }
+            ));
+        }
+        let for_model = if lines.is_empty() {
+            "No files in this chat yet.".to_string()
+        } else {
+            lines.join("\n")
+        };
+        Outcome {
+            for_model,
+            step: ToolStep {
+                id: call_id.to_string(),
+                name: "list_files".into(),
+                input: String::new(),
+                ok: true,
+                summary: format!("{total} file(s)"),
+                sources: Vec::new(),
+            },
+            images: Vec::new(),
         }
     }
 
@@ -753,6 +837,7 @@ impl FileService {
         &self,
         user_id: i64,
         conv_id: i64,
+        project_id: Option<i64>,
         call_id: &str,
         args: &Value,
     ) -> Outcome {
@@ -776,12 +861,36 @@ impl FileService {
         .fetch_optional(&self.pool)
         .await;
 
-        let Ok(Some(row)) = row else {
-            return err_outcome(call_id, "read_file", fname, &format!("file '{fname}' not found"));
+        let (label, mime, extracted): (String, String, Option<String>) = match row {
+            Ok(Some(r)) => (
+                format!("v{}", r.get::<i64, _>("version")),
+                r.get("mime_type"),
+                r.get("extracted_text"),
+            ),
+            _ => {
+                // Fall back to shared project knowledge files if this chat belongs to a project
+                let proj_row = if let Some(pid) = project_id {
+                    sqlx::query(
+                        "SELECT mime_type, extracted_text FROM project_files
+                         WHERE user_id = ? AND project_id = ? AND name = ?",
+                    )
+                    .bind(user_id)
+                    .bind(pid)
+                    .bind(fname)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
+                let Some(r) = proj_row else {
+                    return err_outcome(call_id, "read_file", fname, &format!("file '{fname}' not found"));
+                };
+                ("project".to_string(), r.get("mime_type"), r.get("extracted_text"))
+            }
         };
-        let actual_ver: i64 = row.get("version");
-        let mime: String = row.get("mime_type");
-        let Some(text) = row.get::<Option<String>, _>("extracted_text") else {
+        let Some(text) = extracted else {
             return err_outcome(
                 call_id,
                 "read_file",
@@ -807,7 +916,7 @@ impl FileService {
             shown_end = s_idx + i + 1;
         }
         let header = format!(
-            "File: {fname} (v{actual_ver}, showing lines {}-{} of {total}{})\n\n",
+            "File: {fname} ({label}, showing lines {}-{} of {total}{})\n\n",
             if total == 0 { 0 } else { s_idx + 1 },
             shown_end,
             if truncated { ", truncated; pass start_line/end_line for more" } else { "" }
@@ -819,7 +928,7 @@ impl FileService {
                 name: "read_file".into(),
                 input: fname.to_string(),
                 ok: true,
-                summary: format!("v{actual_ver} · {total} lines"),
+                summary: format!("{label} · {total} lines"),
                 sources: Vec::new(),
             },
             images: Vec::new(),
@@ -830,6 +939,7 @@ impl FileService {
         &self,
         _user_id: i64,
         conv_id: i64,
+        project_id: Option<i64>,
         call_id: &str,
         args: &Value,
     ) -> Outcome {
@@ -847,7 +957,7 @@ impl FileService {
             return err_outcome(call_id, "search_files", q, "empty search query");
         }
 
-        let rows = if let Some(f) = fname {
+        let chat_rows = if let Some(f) = fname {
             sqlx::query(
                 "SELECT name, version, snippet(file_text_fts, 4, '[', ']', '...', 24) AS snip
                  FROM file_text_fts
@@ -872,37 +982,73 @@ impl FileService {
             .await
         };
 
-        match rows {
-            Ok(rows) => {
-                let for_model = if rows.is_empty() {
-                    format!("No matches found for '{q}'.")
-                } else {
-                    rows.iter()
-                        .map(|r| {
-                            format!(
-                                "- {} (v{}): {}",
-                                r.get::<String, _>("name"),
-                                r.get::<i64, _>("version"),
-                                r.get::<String, _>("snip")
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
-                Outcome {
-                    for_model,
-                    step: ToolStep {
-                        id: call_id.to_string(),
-                        name: "search_files".into(),
-                        input: q.to_string(),
-                        ok: true,
-                        summary: format!("{} match(es)", rows.len()),
-                        sources: Vec::new(),
-                    },
-                    images: Vec::new(),
+        let mut hits: Vec<String> = match chat_rows {
+            Ok(rows) => rows
+                .into_iter()
+                .map(|r| {
+                    format!(
+                        "- [chat] {} (v{}): {}",
+                        r.get::<String, _>("name"),
+                        r.get::<i64, _>("version"),
+                        r.get::<String, _>("snip")
+                    )
+                })
+                .collect(),
+            Err(_) => return err_outcome(call_id, "search_files", q, "search query failed"),
+        };
+
+        if let Some(pid) = project_id {
+            let proj_rows = if let Some(f) = fname {
+                sqlx::query(
+                    "SELECT name, snippet(project_file_text_fts, 3, '[', ']', '...', 24) AS snip
+                     FROM project_file_text_fts
+                     WHERE project_id = ? AND name = ? AND project_file_text_fts MATCH ?
+                     LIMIT 10",
+                )
+                .bind(pid)
+                .bind(f)
+                .bind(&fts_q)
+                .fetch_all(&self.pool)
+                .await
+            } else {
+                sqlx::query(
+                    "SELECT name, snippet(project_file_text_fts, 3, '[', ']', '...', 24) AS snip
+                     FROM project_file_text_fts
+                     WHERE project_id = ? AND project_file_text_fts MATCH ?
+                     LIMIT 10",
+                )
+                .bind(pid)
+                .bind(&fts_q)
+                .fetch_all(&self.pool)
+                .await
+            };
+            if let Ok(rows) = proj_rows {
+                for r in rows {
+                    hits.push(format!(
+                        "- [project] {}: {}",
+                        r.get::<String, _>("name"),
+                        r.get::<String, _>("snip")
+                    ));
                 }
             }
-            Err(_) => err_outcome(call_id, "search_files", q, "search query failed"),
+        }
+
+        let for_model = if hits.is_empty() {
+            format!("No matches found for '{q}'.")
+        } else {
+            hits.join("\n")
+        };
+        Outcome {
+            for_model,
+            step: ToolStep {
+                id: call_id.to_string(),
+                name: "search_files".into(),
+                input: q.to_string(),
+                ok: true,
+                summary: format!("{} match(es)", hits.len()),
+                sources: Vec::new(),
+            },
+            images: Vec::new(),
         }
     }
 
@@ -958,6 +1104,7 @@ impl FileService {
         &self,
         user_id: i64,
         conv_id: i64,
+        project_id: Option<i64>,
         call_id: &str,
         args: &Value,
     ) -> (Outcome, bool) {
@@ -993,13 +1140,35 @@ impl FileService {
         .fetch_optional(&self.pool)
         .await;
 
-        let Ok(Some(row)) = row else {
-            return (
-                err_outcome(call_id, "edit_file", fname, &format!("file '{fname}' not found")),
-                false,
-            );
+        let rel: String = match row {
+            Ok(Some(r)) => r.get("storage_relpath"),
+            _ => {
+                // Copy-on-write: fall back to a shared project file and save the edited version into this chat
+                let proj_rel = if let Some(pid) = project_id {
+                    sqlx::query(
+                        "SELECT storage_relpath FROM project_files
+                         WHERE user_id = ? AND project_id = ? AND name = ?",
+                    )
+                    .bind(user_id)
+                    .bind(pid)
+                    .bind(fname)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|r| r.get::<String, _>("storage_relpath"))
+                } else {
+                    None
+                };
+                let Some(rel) = proj_rel else {
+                    return (
+                        err_outcome(call_id, "edit_file", fname, &format!("file '{fname}' not found")),
+                        false,
+                    );
+                };
+                rel
+            }
         };
-        let rel: String = row.get("storage_relpath");
         let Ok(raw) = self.store.get(&rel) else {
             return (err_outcome(call_id, "edit_file", fname, "could not read file bytes"), false);
         };
@@ -1121,7 +1290,7 @@ pub fn sanitize_name(raw: &str) -> Option<String> {
     }
 }
 
-fn safe_ext(name: &str) -> String {
+pub(crate) fn safe_ext(name: &str) -> String {
     Path::new(name)
         .extension()
         .and_then(|e| e.to_str())
@@ -1173,7 +1342,7 @@ pub fn guess_mime(name: &str, bytes: &[u8]) -> String {
     .to_string()
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -1352,7 +1521,7 @@ mod tests {
 
         // Search FTS5
         let (out, changed) = svc
-            .run_tool(uid, conv.id, "c1", "search_files", &json!({"query": "Second"}))
+            .run_tool(uid, conv.id, None, "c1", "search_files", &json!({"query": "Second"}))
             .await;
         assert!(!changed && out.step.ok && out.for_model.contains("notes.md"));
 
@@ -1361,6 +1530,7 @@ mod tests {
             .run_tool(
                 uid,
                 conv.id,
+                None,
                 "c2",
                 "edit_file",
                 &json!({"name": "notes.md", "old_str": "Second line", "new_str": "Updated line"}),

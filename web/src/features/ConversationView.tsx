@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Archive, ArrowDown, ChevronDown, Download, FileText, Image as ImageIcon, Menu, ScrollText, Sparkles, SquarePen } from 'lucide-react'
+import { Archive, ArrowDown, ChevronDown, Download, FileText, FolderKanban, Image as ImageIcon, Menu, ScrollText, Sparkles, SquarePen } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
 import { useConversations, useSession } from '../App'
@@ -334,7 +334,16 @@ export function ConversationView({ conversationId }: { conversationId: string | 
           <Button variant="ghost" size="icon" className="shrink-0 lg:hidden" aria-label={t('shell.openNavigation')} onClick={openNavigation}>
             <Menu />
           </Button>
-          <div className="flex min-w-0 flex-1 justify-center lg:justify-start">
+          <div className="flex min-w-0 flex-1 items-center justify-center gap-2 lg:justify-start">
+            {conv?.project_id && conv.project_name ? (
+              <Link
+                to={`/p/${conv.project_id}`}
+                className="hidden shrink-0 items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 text-xs font-medium text-muted-foreground hover:text-foreground sm:inline-flex"
+              >
+                <FolderKanban className="size-3.5" />
+                <span className="max-w-[10rem] truncate">{conv.project_name}</span>
+              </Link>
+            ) : null}
             {conv ? (
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

@@ -5,6 +5,9 @@ import type {
   FeedbackKind,
   FileSummary,
   FileVersionInfo,
+  Project,
+  ProjectDetail,
+  ProjectFile,
   SearchHit,
   Compaction,
   AdminUser,
@@ -90,11 +93,11 @@ export const api = {
     request<void>('POST', '/feedback', f),
   search: (q: string) => request<SearchHit[]>('GET', `/search?q=${encodeURIComponent(q)}`),
   conversation: (id: string) => request<ConversationDetail>('GET', `/conversations/${id}`),
-  createConversation: (model?: string) =>
-    request<Conversation>('POST', '/conversations', { model }),
+  createConversation: (model?: string, project_id?: string) =>
+    request<Conversation>('POST', '/conversations', { model, project_id }),
   updateConversation: (
     id: string,
-    patch: { title?: string; model?: string; system_prompt?: string | null },
+    patch: { title?: string; model?: string; system_prompt?: string | null; project_id?: string | null },
   ) => request<Conversation>('PATCH', `/conversations/${id}`, patch),
   deleteConversation: (id: string) => request<void>('DELETE', `/conversations/${id}`),
   stop: (id: string) => request<void>('POST', `/conversations/${id}/stop`),
@@ -129,6 +132,28 @@ export const api = {
     if (!res.ok) throw await toError(res)
     return await res.text()
   },
+
+  projects: () => request<Project[]>('GET', '/projects'),
+  project: (id: string) => request<ProjectDetail>('GET', `/projects/${id}`),
+  createProject: (body: { name: string; instructions?: string }) =>
+    request<Project>('POST', '/projects', body),
+  updateProject: (id: string, patch: { name?: string; instructions?: string | null }) =>
+    request<Project>('PATCH', `/projects/${id}`, patch),
+  deleteProject: (id: string) => request<void>('DELETE', `/projects/${id}`),
+  uploadProjectFiles: async (projectId: string, files: File[]): Promise<ProjectFile[]> => {
+    const form = new FormData()
+    for (const f of files) form.append('file', f, f.name)
+    const res = await fetch(`/api/projects/${projectId}/files`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    })
+    if (!res.ok) throw await toError(res)
+    return (await res.json()) as ProjectFile[]
+  },
+  deleteProjectFile: (fileId: string) => request<void>('DELETE', `/project-files/${fileId}`),
+  projectFileUrl: (fileId: string, download = false) =>
+    `/api/project-files/${fileId}${download ? '?download=1' : ''}`,
 
   myUsage: () => request<MyUsage>('GET', '/me/usage'),
 
