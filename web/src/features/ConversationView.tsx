@@ -268,7 +268,13 @@ export function ConversationView({ conversationId }: { conversationId: string | 
           files_updated: () => {
             if (id) {
               void api.listFiles(id).then(
-                (list) => setFiles(list),
+                (list) => {
+                  setFiles(list)
+                  // Auto-open the newest generated/edited artifact on desktop (Claude-style)
+                  if (list.length > 0 && window.innerWidth >= 1024) {
+                    setActiveFileId(list[0].id)
+                  }
+                },
                 () => {},
               )
             }

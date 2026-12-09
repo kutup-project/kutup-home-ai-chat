@@ -766,21 +766,28 @@ async fn get_file(
         .read_version_bytes(u.user.id, &public_id, q.version)
         .await?;
     let safe_disp_name = name.replace(['"', '\\', '\r', '\n'], "_");
-    let disposition = if q.download.unwrap_or(0) != 0 {
+    let is_download = q.download.unwrap_or(0) != 0;
+    let disposition = if is_download {
         format!("attachment; filename=\"{safe_disp_name}\"")
     } else {
         format!("inline; filename=\"{safe_disp_name}\"")
     };
-    Ok((
+    let mut resp = (
         [
-            (header::CONTENT_TYPE, mime),
+            (header::CONTENT_TYPE, mime.clone()),
             (header::CONTENT_DISPOSITION, disposition),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-            (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
         ],
         bytes,
     )
-        .into_response())
+        .into_response();
+    // Keep CSP sandbox on all inline responses except PDF (browsers' native PDF viewer
+    // refuses to render when Content-Security-Policy: sandbox is set).
+    if is_download || mime != "application/pdf" {
+        resp.headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+    }
+    Ok(resp)
 }
 
 async fn list_file_versions(
@@ -954,21 +961,28 @@ async fn get_project_file(
     let (name, mime, bytes) =
         crate::projects::read_project_file_bytes(files, u.user.id, &public_id).await?;
     let safe_disp_name = name.replace(['"', '\\', '\r', '\n'], "_");
-    let disposition = if q.download.unwrap_or(0) != 0 {
+    let is_download = q.download.unwrap_or(0) != 0;
+    let disposition = if is_download {
         format!("attachment; filename=\"{safe_disp_name}\"")
     } else {
         format!("inline; filename=\"{safe_disp_name}\"")
     };
-    Ok((
+    let mut resp = (
         [
-            (header::CONTENT_TYPE, mime),
+            (header::CONTENT_TYPE, mime.clone()),
             (header::CONTENT_DISPOSITION, disposition),
             (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-            (header::CONTENT_SECURITY_POLICY, "sandbox".to_string()),
         ],
         bytes,
     )
-        .into_response())
+        .into_response();
+    // Keep CSP sandbox on all inline responses except PDF (browsers' native PDF viewer
+    // refuses to render when Content-Security-Policy: sandbox is set).
+    if is_download || mime != "application/pdf" {
+        resp.headers_mut()
+            .insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("sandbox"));
+    }
+    Ok(resp)
 }
 
 async fn delete_project_file(

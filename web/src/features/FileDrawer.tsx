@@ -34,6 +34,11 @@ function isCsv(file: FileSummary): boolean {
   return ext === 'csv' || file.mime_type === 'text/csv'
 }
 
+function isPdf(file: FileSummary): boolean {
+  const ext = extOf(file.name)
+  return ext === 'pdf' || file.mime_type === 'application/pdf'
+}
+
 /** Wraps HTML or SVG in a strict CSP sandbox document for safe iframe rendering. */
 function buildSandboxedSrcDoc(raw: string, svg: boolean): string {
   const csp =
@@ -294,6 +299,12 @@ export function FileDrawer({
               className="max-h-full max-w-full rounded-lg border border-border object-contain"
             />
           </div>
+        ) : isPdf(file) ? (
+          <iframe
+            title={file.name}
+            src={api.fileUrl(file.id, { version })}
+            className="h-full w-full border-0 bg-muted/20"
+          />
         ) : !canText ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
             <p className="text-sm text-muted-foreground">{t('files.binaryNotice')}</p>
