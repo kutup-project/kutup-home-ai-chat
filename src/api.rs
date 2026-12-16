@@ -160,7 +160,7 @@ pub fn router(st: AppState) -> Router {
         .layer(header_layer(
             header::CONTENT_SECURITY_POLICY,
             // 'unsafe-inline' styles: Mermaid diagrams are SVGs with their own <style> element
-            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; \
+            "default-src 'self'; img-src 'self' data:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; \
              base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
         ))
         .layer(header_layer(header::X_CONTENT_TYPE_OPTIONS, "nosniff"))
