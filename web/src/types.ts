@@ -14,6 +14,12 @@ export interface Me {
   tools: boolean
   /** File upload and workspace tools are configured on the server. */
   files?: boolean
+  /** Speech-to-text (microphone voice input) is configured on the server. */
+  stt?: boolean
+  /** Text-to-speech (listen to replies) is configured on the server. */
+  tts?: boolean
+  /** Vision OCR is configured on the server. */
+  ocr?: boolean
 }
 
 export interface Conversation {

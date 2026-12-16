@@ -109,6 +109,12 @@ pub fn router(st: AppState) -> Router {
         )
         .route("/files/{public_id}", get(get_file).delete(delete_file))
         .route("/files/{public_id}/versions", get(list_file_versions))
+        .route("/files/{public_id}/ocr", post(ocr_file))
+        .route(
+            "/audio/transcriptions",
+            post(transcribe_audio).layer(DefaultBodyLimit::max(25 * 1024 * 1024)),
+        )
+        .route("/audio/speech", post(speak_text))
         .route("/projects", get(list_projects).post(create_project))
         .route(
             "/projects/{id}",
@@ -374,6 +380,9 @@ async fn me(u: CurrentUser, State(st): State<AppState>) -> Json<Value> {
         "default_model": st.cfg.upstream.default_model,
         "tools": st.tools.enabled(),
         "files": st.files.is_some(),
+        "stt": st.cfg.upstream.stt_model.is_some(),
+        "tts": st.cfg.upstream.tts_model.is_some(),
+        "ocr": st.cfg.upstream.ocr_model.is_some(),
         // "Sign in with Kutup", when configured: its name and whether this user is linked to it
         "kutup": st.oidc.as_ref().map(|o| json!({ "label": o.config().label, "linked": u.user.kutup_linked })),
         "version": env!("CARGO_PKG_VERSION"),
@@ -417,7 +426,19 @@ async fn change_password(
 async fn models(_u: CurrentUser, State(st): State<AppState>) -> ApiResult<Json<Value>> {
     let list = st.upstream.models().await.map_err(|e| ApiError::upstream("models_unavailable", e))?;
     remember_context_lengths(&st, &list);
-    let ids: Vec<String> = list.into_iter().map(|(id, _)| id).collect();
+    let hidden: Vec<&str> = [
+        st.cfg.upstream.stt_model.as_deref(),
+        st.cfg.upstream.tts_model.as_deref(),
+        st.cfg.upstream.ocr_model.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let ids: Vec<String> = list
+        .into_iter()
+        .map(|(id, _)| id)
+        .filter(|id| !hidden.contains(&id.as_str()))
+        .collect();
     let default = served_default(&st.cfg.upstream.default_model, &ids);
     Ok(Json(json!({ "models": ids, "default": default })))
 }
@@ -807,6 +828,151 @@ async fn delete_file(
     let files = require_files(&st)?;
     files.delete_file(u.user.id, &public_id).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// --- audio (STT / TTS) and OCR ---
+
+async fn transcribe_audio(
+    _u: CurrentUser,
+    State(st): State<AppState>,
+    mut mp: Multipart,
+) -> ApiResult<Json<Value>> {
+    let model = st
+        .cfg
+        .upstream
+        .stt_model
+        .as_deref()
+        .ok_or_else(|| ApiError::bad("stt_disabled", "speech-to-text is not configured"))?;
+    let mut filename = "audio.webm".to_string();
+    let mut content_type = "audio/webm".to_string();
+    let mut audio: Option<Vec<u8>> = None;
+    while let Some(field) = mp
+        .next_field()
+        .await
+        .map_err(|e| ApiError::bad("audio_empty", format!("invalid multipart upload: {e}")))?
+    {
+        if field.name() == Some("file") || audio.is_none() {
+            if let Some(n) = field.file_name() {
+                filename = n.to_string();
+            }
+            if let Some(ct) = field.content_type() {
+                content_type = ct.to_string();
+            }
+            let data = field
+                .bytes()
+                .await
+                .map_err(|e| ApiError::bad("audio_empty", format!("could not read audio: {e}")))?;
+            if !data.is_empty() {
+                audio = Some(data.to_vec());
+            }
+        }
+    }
+    let Some(bytes) = audio else {
+        return Err(ApiError::bad("audio_empty", "no audio uploaded"));
+    };
+    let text = st
+        .upstream
+        .transcribe(model, &filename, &content_type, bytes)
+        .await
+        .map_err(|e| ApiError::upstream("audio_failed", e))?;
+    Ok(Json(json!({ "text": text })))
+}
+
+#[derive(Deserialize)]
+struct SpeakBody {
+    text: String,
+    voice: Option<String>,
+    format: Option<String>,
+}
+
+fn clean_for_tts(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len().min(6000));
+    let mut in_fence = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence;
+            continue;
+        }
+        if in_fence {
+            continue;
+        }
+        let cleaned = trimmed
+            .trim_start_matches('#')
+            .trim_start_matches(['-', '*', '>'])
+            .replace("**", "")
+            .replace("__", "")
+            .replace('`', "");
+        let cleaned = cleaned.trim();
+        if !cleaned.is_empty() {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(cleaned);
+            if out.len() >= 6000 {
+                break;
+            }
+        }
+    }
+    out.chars().take(6000).collect()
+}
+
+async fn speak_text(
+    _u: CurrentUser,
+    State(st): State<AppState>,
+    Json(b): Json<SpeakBody>,
+) -> ApiResult<Response> {
+    let model = st
+        .cfg
+        .upstream
+        .tts_model
+        .as_deref()
+        .ok_or_else(|| ApiError::bad("tts_disabled", "text-to-speech is not configured"))?;
+    let text = clean_for_tts(&b.text);
+    if text.is_empty() {
+        return Err(ApiError::bad("audio_empty", "no text to speak"));
+    }
+    let fmt = match b.format.as_deref() {
+        Some(f @ ("mp3" | "wav" | "opus" | "flac" | "aac")) => f,
+        _ => "mp3",
+    };
+    let (bytes, ct) = st
+        .upstream
+        .speak(model, &text, b.voice.as_deref(), fmt)
+        .await
+        .map_err(|e| ApiError::upstream("audio_failed", e))?;
+    Ok(([(header::CONTENT_TYPE, ct)], bytes).into_response())
+}
+
+async fn ocr_file(
+    u: CurrentUser,
+    State(st): State<AppState>,
+    Path(public_id): Path<String>,
+) -> ApiResult<Json<Value>> {
+    use base64::Engine as _;
+    let model = st
+        .cfg
+        .upstream
+        .ocr_model
+        .as_deref()
+        .ok_or_else(|| ApiError::bad("ocr_disabled", "OCR is not configured"))?;
+    let files = require_files(&st)?;
+    let (_name, mime, bytes) = files
+        .read_version_bytes(u.user.id, &public_id, None)
+        .await?;
+    if !mime.starts_with("image/") {
+        return Err(ApiError::bad(
+            "ocr_failed",
+            "OCR currently supports image attachments (PNG, JPEG, WebP)",
+        ));
+    }
+    let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    let text = st
+        .upstream
+        .ocr_image(model, &mime, &b64)
+        .await
+        .map_err(|e| ApiError::upstream("ocr_failed", e))?;
+    Ok(Json(json!({ "text": text })))
 }
 
 // --- projects ---

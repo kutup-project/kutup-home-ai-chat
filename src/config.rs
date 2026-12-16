@@ -79,6 +79,15 @@ pub struct Upstream {
     /// Per-model context windows, e.g. { "local/Qwen3.8" = 131072 }.
     #[serde(default)]
     pub context_windows: std::collections::HashMap<String, i64>,
+    /// Optional speech-to-text model id on the same upstream (e.g. "stt/Qwen3-ASR-1.7B").
+    #[serde(default)]
+    pub stt_model: Option<String>,
+    /// Optional text-to-speech model id on the same upstream (e.g. "tts/chatterbox-multilingual").
+    #[serde(default)]
+    pub tts_model: Option<String>,
+    /// Optional vision OCR model id on the same upstream (e.g. "ocr/PaddleOCR-VL-1.8").
+    #[serde(default)]
+    pub ocr_model: Option<String>,
 }
 
 /// Tools the model may call (`[tools]`); all off unless configured.

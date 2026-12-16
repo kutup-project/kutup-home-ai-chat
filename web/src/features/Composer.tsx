@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
-import { ArrowUp, FileText, Globe, Image as ImageIcon, Paperclip, SlidersHorizontal, Square, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react'
+import { ArrowUp, FileText, Globe, Image as ImageIcon, Loader2, Mic, Paperclip, SlidersHorizontal, Square, X } from 'lucide-react'
+import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
+import { api } from '../api'
 import { Button } from '../ui/components/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuTrigger } from '../ui/components/dropdown-menu'
 import { cn } from '../ui/lib/cn'
@@ -27,6 +29,7 @@ export function Composer({
   onStop,
   web,
   files,
+  stt,
   controls,
 }: {
   generating: boolean
@@ -40,6 +43,8 @@ export function Composer({
     onAdd: (added: File[]) => void
     onRemove: (index: number) => void
   }
+  /** Speech-to-text microphone button enabled when the server has stt_model configured. */
+  stt?: boolean
   /** Next to the send button: the model picker, the context meter. */
   controls?: React.ReactNode
 }) {
@@ -47,9 +52,72 @@ export function Composer({
   const [touch] = useState(isTouch)
   const [text, setText] = useState('')
   const [dragging, setDragging] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [transcribing, setTranscribing] = useState(false)
   const ref = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const recorderRef = useRef<MediaRecorder | null>(null)
+  const chunksRef = useRef<BlobPart[]>([])
   const trimmed = text.trim()
+
+  useEffect(() => {
+    return () => {
+      const r = recorderRef.current
+      if (r && r.state !== 'inactive') {
+        r.stop()
+        r.stream.getTracks().forEach((tr) => tr.stop())
+      }
+    }
+  }, [])
+
+  const toggleRecord = async () => {
+    if (recording) {
+      recorderRef.current?.stop()
+      return
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      toast.error(t('voice.micDenied'))
+      return
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : ''
+      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
+      chunksRef.current = []
+      rec.ondataavailable = (ev) => {
+        if (ev.data.size > 0) chunksRef.current.push(ev.data)
+      }
+      rec.onstop = async () => {
+        setRecording(false)
+        stream.getTracks().forEach((tr) => tr.stop())
+        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' })
+        chunksRef.current = []
+        if (blob.size === 0) return
+        setTranscribing(true)
+        try {
+          const ext = (rec.mimeType || '').includes('ogg') ? 'ogg' : (rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm'
+          const { text: spoken } = await api.transcribeAudio(blob, `voice.${ext}`)
+          if (spoken) {
+            setText((prev) => (prev.trim() ? `${prev.trimEnd()} ${spoken}` : spoken))
+            ref.current?.focus()
+          }
+        } catch (e) {
+          toast.error(e instanceof Error ? e.message : t('errors.failed'))
+        } finally {
+          setTranscribing(false)
+        }
+      }
+      recorderRef.current = rec
+      rec.start()
+      setRecording(true)
+    } catch {
+      toast.error(t('voice.micDenied'))
+    }
+  }
 
   const onDragOver = (e: DragEvent<HTMLDivElement>) => {
     if (!files) return
@@ -220,6 +288,31 @@ export function Composer({
           ) : null}
           {tools}
           <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5 pl-1">{controls}</div>
+          {stt ? (
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              disabled={generating || transcribing}
+              onClick={() => void toggleRecord()}
+              className={cn(
+                'size-8 shrink-0 rounded-full',
+                recording
+                  ? 'animate-pulse bg-destructive/15 text-destructive hover:bg-destructive/20'
+                  : 'text-muted-foreground hover:bg-background',
+              )}
+              aria-label={transcribing ? t('voice.transcribing') : recording ? t('voice.stopRecording') : t('voice.record')}
+              title={transcribing ? t('voice.transcribing') : recording ? t('voice.stopRecording') : t('voice.record')}
+            >
+              {transcribing ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : recording ? (
+                <Square className="size-3.5 fill-current" />
+              ) : (
+                <Mic className="size-4" />
+              )}
+            </Button>
+          ) : null}
           {generating ? (
             <Button
               type="button"

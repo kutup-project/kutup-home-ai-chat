@@ -440,6 +440,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
                       message={m}
                       canRetry={m.id === lastAssistantId && !generating && !!lastUser}
                       onRetry={() => lastUser && void send(lastUser.content, lastUser.id)}
+                      tts={me.tts}
                     />
                   )}
                   {folded.map((c) => (
@@ -489,6 +490,7 @@ export function ConversationView({ conversationId }: { conversationId: string | 
                 onSend={(c) => void send(c)}
                 onStop={stop}
                 web={me.tools ? { on: web, toggle: toggleWeb } : undefined}
+                stt={me.stt}
                 files={
                   me.files
                     ? {

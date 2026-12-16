@@ -436,6 +436,129 @@ impl Upstream {
             .map_err(|e| format!("upstream unreachable: {}", short(&e)))?;
         check_status(resp).await
     }
+
+    /// Sends audio to `/audio/transcriptions` (OpenAI-compatible multipart/form-data) and returns text.
+    pub async fn transcribe(
+        &self,
+        model: &str,
+        filename: &str,
+        content_type: &str,
+        audio: Vec<u8>,
+    ) -> Result<String, String> {
+        let boundary = "----kutup-audio-boundary-7f3a9c";
+        let safe_name: String = filename
+            .chars()
+            .filter(|c| !matches!(c, '"' | '\r' | '\n' | '\\'))
+            .take(120)
+            .collect();
+        let safe_name = if safe_name.is_empty() { "audio.webm" } else { &safe_name };
+        let safe_ct: String = content_type
+            .chars()
+            .filter(|c| !matches!(c, '\r' | '\n'))
+            .take(80)
+            .collect();
+        let safe_ct = if safe_ct.is_empty() { "audio/webm" } else { &safe_ct };
+
+        let mut body = Vec::with_capacity(audio.len() + 512);
+        body.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model}\r\n\
+                 --{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_name}\"\r\n\
+                 Content-Type: {safe_ct}\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(&audio);
+        body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+
+        let resp = self
+            .post("/audio/transcriptions")
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .timeout(Duration::from_secs(120))
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("upstream unreachable: {}", short(&e)))?;
+        let resp = check_status(resp).await?;
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|_| "upstream sent invalid JSON".to_string())?;
+        Ok(v["text"].as_str().unwrap_or("").trim().to_string())
+    }
+
+    /// Sends text to `/audio/speech` and returns `(audio_bytes, content_type)`.
+    pub async fn speak(
+        &self,
+        model: &str,
+        text: &str,
+        voice: Option<&str>,
+        format: &str,
+    ) -> Result<(Vec<u8>, String), String> {
+        let mut payload = json!({
+            "model": model,
+            "input": text,
+            "response_format": format,
+        });
+        if let Some(v) = voice.filter(|s| !s.trim().is_empty()) {
+            payload["voice"] = json!(v.trim());
+        }
+        let resp = self
+            .post("/audio/speech")
+            .timeout(Duration::from_secs(120))
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("upstream unreachable: {}", short(&e)))?;
+        let resp = check_status(resp).await?;
+        let ct = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("audio/mpeg")
+            .to_string();
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("audio stream failed: {}", short(&e)))?;
+        Ok((bytes.to_vec(), ct))
+    }
+
+    /// Runs vision OCR on a single base64-encoded image using an OCR model (e.g. PaddleOCR-VL-1.8).
+    pub async fn ocr_image(&self, model: &str, mime: &str, b64: &str) -> Result<String, String> {
+        let body = json!({
+            "model": model,
+            "temperature": 0.0,
+            "max_tokens": 4096,
+            "messages": [{
+                "role": "user",
+                "content": [
+                    { "type": "image_url", "image_url": { "url": format!("data:{mime};base64,{b64}") } },
+                    { "type": "text", "text": "OCR:" }
+                ]
+            }]
+        });
+        let resp = self
+            .post("/chat/completions")
+            .timeout(Duration::from_secs(120))
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("upstream unreachable: {}", short(&e)))?;
+        let resp = check_status(resp).await?;
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|_| "upstream sent invalid JSON".to_string())?;
+        Ok(v["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string())
+    }
 }
 
 async fn check_status(resp: reqwest::Response) -> Result<reqwest::Response, String> {

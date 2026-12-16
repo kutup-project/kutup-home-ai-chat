@@ -132,6 +132,28 @@ export const api = {
     if (!res.ok) throw await toError(res)
     return await res.text()
   },
+  ocrFile: (fileId: string) => request<{ text: string }>('POST', `/files/${fileId}/ocr`),
+  transcribeAudio: async (blob: Blob, filename = 'recording.webm'): Promise<{ text: string }> => {
+    const form = new FormData()
+    form.append('file', blob, filename)
+    const res = await fetch('/api/audio/transcriptions', {
+      method: 'POST',
+      credentials: 'same-origin',
+      body: form,
+    })
+    if (!res.ok) throw await toError(res)
+    return (await res.json()) as { text: string }
+  },
+  speakText: async (text: string): Promise<Blob> => {
+    const res = await fetch('/api/audio/speech', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, format: 'mp3' }),
+    })
+    if (!res.ok) throw await toError(res)
+    return await res.blob()
+  },
 
   projects: () => request<Project[]>('GET', '/projects'),
   project: (id: string) => request<ProjectDetail>('GET', `/projects/${id}`),

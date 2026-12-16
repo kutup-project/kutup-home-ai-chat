@@ -1,6 +1,8 @@
-import { useState } from 'react'
-import { Hourglass, AlertCircle, Check, Copy, Pencil, RotateCcw, Square } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Hourglass, AlertCircle, Check, Copy, Loader2, Pencil, RotateCcw, Square, Volume2 } from 'lucide-react'
+import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next'
+import { api } from '../api'
 import { locale } from '../i18n'
 import { ChatMarkdown } from '../markdown/ChatMarkdown'
 import { Activity, type LiveStep } from './ToolSteps'
@@ -91,13 +93,54 @@ export function AssistantMessage({
   message: m,
   canRetry,
   onRetry,
+  tts,
 }: {
   message: Message
   canRetry: boolean
   onRetry: () => void
+  tts?: boolean
 }) {
   const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
+  const [audioState, setAudioState] = useState<'idle' | 'loading' | 'playing'>('idle')
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+  const urlRef = useRef<string | null>(null)
+
+  const stopAudio = () => {
+    if (audioRef.current) {
+      audioRef.current.pause()
+      audioRef.current = null
+    }
+    if (urlRef.current) {
+      URL.revokeObjectURL(urlRef.current)
+      urlRef.current = null
+    }
+    setAudioState('idle')
+  }
+
+  useEffect(() => stopAudio, [])
+
+  const toggleListen = async () => {
+    if (audioState !== 'idle') {
+      stopAudio()
+      return
+    }
+    setAudioState('loading')
+    try {
+      const blob = await api.speakText(m.content)
+      const url = URL.createObjectURL(blob)
+      const el = new Audio(url)
+      urlRef.current = url
+      audioRef.current = el
+      el.onended = stopAudio
+      el.onerror = stopAudio
+      await el.play()
+      setAudioState('playing')
+    } catch (e) {
+      stopAudio()
+      toast.error(e instanceof Error ? e.message : t('errors.failed'))
+    }
+  }
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(m.content)
@@ -127,6 +170,33 @@ export function AssistantMessage({
           <Tooltip label={copied ? t('message.copied') : t('message.copy')}>
             <Button variant="ghost" size="icon" className="size-7" aria-label={t('message.copyReply')} onClick={() => void copy()}>
               {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            </Button>
+          </Tooltip>
+        ) : null}
+        {tts && m.content ? (
+          <Tooltip
+            label={
+              audioState === 'loading'
+                ? t('voice.loadingAudio')
+                : audioState === 'playing'
+                  ? t('voice.stopListening')
+                  : t('voice.listen')
+            }
+          >
+            <Button
+              variant="ghost"
+              size="icon"
+              className="size-7"
+              aria-label={audioState === 'playing' ? t('voice.stopListening') : t('voice.listen')}
+              onClick={() => void toggleListen()}
+            >
+              {audioState === 'loading' ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : audioState === 'playing' ? (
+                <Square className="size-3 fill-current" />
+              ) : (
+                <Volume2 className="size-3.5" />
+              )}
             </Button>
           </Tooltip>
         ) : null}
