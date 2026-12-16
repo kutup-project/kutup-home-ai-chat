@@ -53,26 +53,69 @@ export function Composer({
   const [text, setText] = useState('')
   const [dragging, setDragging] = useState(false)
   const [recording, setRecording] = useState(false)
-  const [transcribing, setTranscribing] = useState(false)
+  const [pendingChunks, setPendingChunks] = useState(0)
+  const [level, setLevel] = useState(0)
   const ref = useRef<HTMLTextAreaElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
+  const activeRef = useRef(false)
+  const streamRef = useRef<MediaStream | null>(null)
   const recorderRef = useRef<MediaRecorder | null>(null)
-  const chunksRef = useRef<BlobPart[]>([])
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const vadTimerRef = useRef<number | null>(null)
+  const queueRef = useRef<Promise<void>>(Promise.resolve())
   const trimmed = text.trim()
 
-  useEffect(() => {
-    return () => {
-      const r = recorderRef.current
-      if (r && r.state !== 'inactive') {
+  const cleanupAudio = () => {
+    activeRef.current = false
+    if (vadTimerRef.current !== null) {
+      window.clearInterval(vadTimerRef.current)
+      vadTimerRef.current = null
+    }
+    const r = recorderRef.current
+    if (r && r.state !== 'inactive') {
+      try {
         r.stop()
-        r.stream.getTracks().forEach((tr) => tr.stop())
+      } catch {
+        // ignore
       }
     }
-  }, [])
+    recorderRef.current = null
+    if (audioCtxRef.current) {
+      void audioCtxRef.current.close()
+      audioCtxRef.current = null
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((tr) => tr.stop())
+      streamRef.current = null
+    }
+    setRecording(false)
+    setLevel(0)
+  }
+
+  useEffect(() => cleanupAudio, [])
+
+  const enqueueChunk = (blob: Blob, mime: string) => {
+    if (blob.size < 400) return
+    setPendingChunks((n) => n + 1)
+    const ext = mime.includes('ogg') ? 'ogg' : mime.includes('mp4') ? 'm4a' : 'webm'
+    queueRef.current = queueRef.current.then(async () => {
+      try {
+        const { text: spoken } = await api.transcribeAudio(blob, `voice.${ext}`)
+        if (spoken) {
+          setText((prev) => (prev.trim() ? `${prev.trimEnd()} ${spoken}` : spoken))
+          ref.current?.focus()
+        }
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : t('errors.failed'))
+      } finally {
+        setPendingChunks((n) => Math.max(0, n - 1))
+      }
+    })
+  }
 
   const toggleRecord = async () => {
     if (recording) {
-      recorderRef.current?.stop()
+      cleanupAudio()
       return
     }
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -81,40 +124,87 @@ export function Composer({
     }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      streamRef.current = stream
+      activeRef.current = true
+      setRecording(true)
+
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : MediaRecorder.isTypeSupported('audio/webm')
           ? 'audio/webm'
           : ''
-      const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream)
-      chunksRef.current = []
-      rec.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data)
-      }
-      rec.onstop = async () => {
-        setRecording(false)
-        stream.getTracks().forEach((tr) => tr.stop())
-        const blob = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' })
-        chunksRef.current = []
-        if (blob.size === 0) return
-        setTranscribing(true)
-        try {
-          const ext = (rec.mimeType || '').includes('ogg') ? 'ogg' : (rec.mimeType || '').includes('mp4') ? 'm4a' : 'webm'
-          const { text: spoken } = await api.transcribeAudio(blob, `voice.${ext}`)
-          if (spoken) {
-            setText((prev) => (prev.trim() ? `${prev.trimEnd()} ${spoken}` : spoken))
-            ref.current?.focus()
-          }
-        } catch (e) {
-          toast.error(e instanceof Error ? e.message : t('errors.failed'))
-        } finally {
-          setTranscribing(false)
+
+      // VAD state: flush each phrase after ~1.05s of silence so text streams live into the box.
+      let heardSpeech = false
+      let silenceSince: number | null = null
+      let segStartedAt = performance.now()
+
+      const startSegment = () => {
+        if (!activeRef.current || !streamRef.current) return
+        const chunks: BlobPart[] = []
+        const rec = mimeType ? new MediaRecorder(streamRef.current, { mimeType }) : new MediaRecorder(streamRef.current)
+        let segmentHadSpeech = false
+        rec.ondataavailable = (ev) => {
+          if (ev.data.size > 0) chunks.push(ev.data)
         }
+        rec.onstop = () => {
+          const hadSpeech = segmentHadSpeech || heardSpeech
+          const blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' })
+          if (hadSpeech && blob.size > 0) {
+            enqueueChunk(blob, rec.mimeType || 'audio/webm')
+          }
+          if (activeRef.current) {
+            heardSpeech = false
+            silenceSince = null
+            segStartedAt = performance.now()
+            startSegment()
+          }
+        }
+        // Snapshot speech flag right before stop is triggered
+        const origStop = rec.stop.bind(rec)
+        rec.stop = () => {
+          segmentHadSpeech = heardSpeech
+          origStop()
+        }
+        recorderRef.current = rec
+        rec.start()
       }
-      recorderRef.current = rec
-      rec.start()
-      setRecording(true)
+
+      const audioCtx = new AudioContext()
+      audioCtxRef.current = audioCtx
+      const src = audioCtx.createMediaStreamSource(stream)
+      const analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 512
+      src.connect(analyser)
+      const samples = new Float32Array(analyser.fftSize)
+
+      startSegment()
+
+      vadTimerRef.current = window.setInterval(() => {
+        if (!activeRef.current) return
+        analyser.getFloatTimeDomainData(samples)
+        let sum = 0
+        for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
+        const rms = Math.sqrt(sum / samples.length)
+        setLevel(Math.min(1, rms * 14))
+
+        const now = performance.now()
+        if (rms > 0.018) {
+          heardSpeech = true
+          silenceSince = null
+        } else if (heardSpeech) {
+          if (silenceSince === null) silenceSince = now
+          const silentMs = now - silenceSince
+          const segMs = now - segStartedAt
+          if (silentMs >= 1050 || (segMs >= 15000 && silentMs >= 350)) {
+            if (recorderRef.current && recorderRef.current.state === 'recording') {
+              recorderRef.current.stop()
+            }
+          }
+        }
+      }, 75)
     } catch {
+      cleanupAudio()
       toast.error(t('voice.micDenied'))
     }
   }
@@ -289,29 +379,54 @@ export function Composer({
           {tools}
           <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5 pl-1">{controls}</div>
           {stt ? (
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              disabled={generating || transcribing}
-              onClick={() => void toggleRecord()}
-              className={cn(
-                'size-8 shrink-0 rounded-full',
-                recording
-                  ? 'animate-pulse bg-destructive/15 text-destructive hover:bg-destructive/20'
-                  : 'text-muted-foreground hover:bg-background',
-              )}
-              aria-label={transcribing ? t('voice.transcribing') : recording ? t('voice.stopRecording') : t('voice.record')}
-              title={transcribing ? t('voice.transcribing') : recording ? t('voice.stopRecording') : t('voice.record')}
-            >
-              {transcribing ? (
-                <Loader2 className="size-4 animate-spin" />
-              ) : recording ? (
-                <Square className="size-3.5 fill-current" />
-              ) : (
-                <Mic className="size-4" />
-              )}
-            </Button>
+            <div className="flex items-center gap-1">
+              {recording ? (
+                <div className="flex h-5 items-center gap-0.5 px-1" aria-hidden>
+                  {[0.5, 0.9, 1.0, 0.65].map((w, i) => (
+                    <span
+                      key={i}
+                      className="w-0.5 rounded-full bg-destructive transition-all duration-75"
+                      style={{ height: `${Math.max(4, Math.round(4 + level * 14 * w))}px` }}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                disabled={generating}
+                onClick={() => void toggleRecord()}
+                className={cn(
+                  'size-8 shrink-0 rounded-full',
+                  recording
+                    ? 'bg-destructive/15 text-destructive hover:bg-destructive/20'
+                    : 'text-muted-foreground hover:bg-background',
+                )}
+                aria-label={
+                  recording
+                    ? t('voice.stopRecording')
+                    : pendingChunks > 0
+                      ? t('voice.transcribing')
+                      : t('voice.record')
+                }
+                title={
+                  recording
+                    ? t('voice.stopRecording')
+                    : pendingChunks > 0
+                      ? t('voice.transcribing')
+                      : t('voice.record')
+                }
+              >
+                {recording ? (
+                  <Square className="size-3.5 fill-current" />
+                ) : pendingChunks > 0 ? (
+                  <Loader2 className="size-4 animate-spin" />
+                ) : (
+                  <Mic className="size-4" />
+                )}
+              </Button>
+            </div>
           ) : null}
           {generating ? (
             <Button
