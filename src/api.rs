@@ -1919,7 +1919,7 @@ async fn generate(
                                     &filename,
                                     &png_bytes,
                                     None,
-                                    "image_gen",
+                                    "assistant",
                                 )
                                 .await
                             {
