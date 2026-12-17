@@ -560,13 +560,14 @@ impl Upstream {
             .to_string())
     }
 
-    /// Generates an image via OpenAI-compatible `/images/generations` and returns raw PNG bytes.
+    /// Generates or edits an image via OpenAI-compatible `/images/generations` and returns raw PNG bytes.
     pub async fn generate_image(
         &self,
         model: &str,
         prompt: &str,
         size: &str,
         steps: Option<u32>,
+        source_images_b64: &[String],
     ) -> Result<Vec<u8>, String> {
         use base64::Engine as _;
         let mut payload = json!({
@@ -578,6 +579,9 @@ impl Upstream {
         });
         if let Some(s) = steps {
             payload["num_inference_steps"] = json!(s.clamp(1, 50));
+        }
+        if !source_images_b64.is_empty() {
+            payload["images"] = json!(source_images_b64);
         }
         let resp = self
             .post("/images/generations")

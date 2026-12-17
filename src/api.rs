@@ -1902,9 +1902,72 @@ async fn generate(
                         false,
                     )
                 } else {
+                    // Optional source_image (filename or file id) for native image-to-image editing.
+                    let mut source_b64: Vec<String> = Vec::new();
+                    let mut source_err: Option<String> = None;
+                    let mut refs: Vec<String> = Vec::new();
+                    if let Some(s) = args["source_image"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                        refs.push(s.to_string());
+                    }
+                    if let Some(arr) = args["source_images"].as_array() {
+                        for v in arr {
+                            if let Some(s) = v.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                                refs.push(s.to_string());
+                            }
+                        }
+                    }
+                    if !refs.is_empty() {
+                        use base64::Engine as _;
+                        let conv_files = files.list_conversation_files(caller.id, conv.id).await.unwrap_or_default();
+                        for r in refs.into_iter().take(4) {
+                            let clean = r
+                                .trim_start_matches("/api/files/")
+                                .trim_start_matches("/work/")
+                                .trim_start_matches("./");
+                            let found = conv_files.iter().find(|f| {
+                                f.id == clean || f.name.eq_ignore_ascii_case(clean)
+                            });
+                            match found {
+                                Some(f) => match files.read_version_bytes(caller.id, &f.id, None).await {
+                                    Ok((_, mime, bytes)) if mime.starts_with("image/") => {
+                                        source_b64.push(base64::engine::general_purpose::STANDARD.encode(&bytes));
+                                    }
+                                    Ok((_, mime, _)) => {
+                                        source_err = Some(format!("source_image '{}' is not an image ({mime})", f.name));
+                                        break;
+                                    }
+                                    Err(e) => {
+                                        source_err = Some(format!("could not read source_image '{}': {e:?}", f.name));
+                                        break;
+                                    }
+                                },
+                                None => {
+                                    source_err = Some(format!("source_image '{r}' not found in this chat's files"));
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(err) = source_err {
+                        (
+                            crate::tools::Outcome {
+                                for_model: format!("generate_image error: {err}"),
+                                step: ToolStep {
+                                    id: c.id.clone(),
+                                    name: "generate_image".into(),
+                                    input: prompt.chars().take(120).collect(),
+                                    ok: false,
+                                    summary: err,
+                                    sources: Vec::new(),
+                                },
+                                images: Vec::new(),
+                            },
+                            false,
+                        )
+                    } else {
                     let t0 = std::time::Instant::now();
                     let gen_res = tokio::select! {
-                        r = st.upstream.generate_image(img_model, &prompt, &size, steps) => r,
+                        r = st.upstream.generate_image(img_model, &prompt, &size, steps, &source_b64) => r,
                         _ = cancel.cancelled() => {
                             reply.status = "stopped";
                             break 'rounds;
@@ -1985,6 +2048,7 @@ async fn generate(
                             },
                             false,
                         ),
+                    }
                     }
                 }
             } else if crate::files::is_file_tool(&c.name)
@@ -2158,13 +2222,17 @@ fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<V
                 "type": "function",
                 "function": {
                     "name": "generate_image",
-                    "description": "Generate a high-quality PNG image from a text prompt (photorealistic scenes, illustrations, posters, logos, typography/text-in-image) and save it to the chat files. Embed the returned /api/files/<id> URL in your reply with Markdown ![description](/api/files/<id>).",
+                    "description": "Generate a new PNG image from a text prompt, OR edit/modify an existing image in this chat when `source_image` is provided (supports photorealistic scenes, illustrations, posters, logos, typography, and native image-to-image editing). Saves the result to chat files; embed the returned /api/files/<id> URL with Markdown ![description](/api/files/<id>).",
                     "parameters": {
                         "type": "object",
                         "properties": {
                             "prompt": {
                                 "type": "string",
-                                "description": "Detailed visual description of the image to generate. Put any exact text to appear in the image inside double quotes."
+                                "description": "Detailed visual description of the image to generate, or the exact edit instructions when `source_image` is set (e.g. 'Keep the same bear, put a red hat on its head'). Put any exact text to appear in the image inside double quotes."
+                            },
+                            "source_image": {
+                                "type": "string",
+                                "description": "Optional filename (e.g. 'ayi.png') or file id of an existing uploaded or previously generated image in this chat to edit directly."
                             },
                             "size": {
                                 "type": "string",

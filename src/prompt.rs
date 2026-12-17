@@ -96,9 +96,12 @@ convert Office documents to PDF. Any files written to /work are automatically sa
 downloadable chat artifacts.";
 
 const IMAGE_GEN_TOOL: &str = "\
-- You have generate_image to create high-quality images from text descriptions (photos, illustrations, \
-posters, logos, UI mockups, images with text). When the user asks you to draw, generate, or create \
-an image, call generate_image with a clear, detailed prompt (include any text to render inside quotes). \
+- You have generate_image to create or edit high-quality images from text descriptions (photos, \
+illustrations, posters, logos, UI mockups, images with text). When the user asks you to draw, \
+generate, or create an image, call generate_image with a clear, detailed prompt (include any text \
+to render inside quotes). When the user asks to edit, modify, restyle, or add/remove something in \
+an existing image (uploaded by the user or previously generated in this chat), pass its filename \
+in `source_image` so the image model edits that exact image directly instead of starting from scratch. \
 After generate_image returns a saved file path like /api/files/<id>, embed it directly in your reply \
 using Markdown `![short description](/api/files/<id>)` so the user sees the image inline.";
 
