@@ -140,6 +140,26 @@ function ChatMarkdownImpl({
             delete rest.node
             return <a {...rest} target="_blank" rel="noopener noreferrer" />
           },
+          img(props) {
+            const rest: ComponentProps<'img'> & { node?: unknown } = { ...props }
+            delete rest.node
+            const src = typeof rest.src === 'string' ? rest.src : ''
+            const el = (
+              <img
+                {...rest}
+                loading="lazy"
+                className={cn('my-2 max-h-[32rem] max-w-full rounded-lg border border-border object-contain', rest.className)}
+              />
+            )
+            if (src.startsWith('/api/files/')) {
+              return (
+                <a href={src} target="_blank" rel="noopener noreferrer" className="inline-block">
+                  {el}
+                </a>
+              )
+            }
+            return el
+          },
           pre(props) {
             const child = props.children as ReactNode | undefined
             if (isValidElement(child)) {

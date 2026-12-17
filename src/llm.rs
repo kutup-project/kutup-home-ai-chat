@@ -559,6 +559,45 @@ impl Upstream {
             .trim()
             .to_string())
     }
+
+    /// Generates an image via OpenAI-compatible `/images/generations` and returns raw PNG bytes.
+    pub async fn generate_image(
+        &self,
+        model: &str,
+        prompt: &str,
+        size: &str,
+        steps: Option<u32>,
+    ) -> Result<Vec<u8>, String> {
+        use base64::Engine as _;
+        let mut payload = json!({
+            "model": model,
+            "prompt": prompt,
+            "size": size,
+            "n": 1,
+            "response_format": "b64_json",
+        });
+        if let Some(s) = steps {
+            payload["num_inference_steps"] = json!(s.clamp(1, 50));
+        }
+        let resp = self
+            .post("/images/generations")
+            .timeout(Duration::from_secs(180))
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|e| format!("upstream unreachable: {}", short(&e)))?;
+        let resp = check_status(resp).await?;
+        let v: Value = resp
+            .json()
+            .await
+            .map_err(|_| "upstream sent invalid JSON".to_string())?;
+        let b64 = v["data"][0]["b64_json"]
+            .as_str()
+            .ok_or_else(|| "image response missing data[0].b64_json".to_string())?;
+        base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| format!("invalid base64 image: {e}"))
+    }
 }
 
 async fn check_status(resp: reqwest::Response) -> Result<reqwest::Response, String> {

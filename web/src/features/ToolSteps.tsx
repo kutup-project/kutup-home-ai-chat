@@ -35,6 +35,7 @@ function stepText(s: LiveStep, t: (k: string, o?: Record<string, unknown>) => st
   if (s.name === 'edit_file') return t(s.pending ? 'files.toolEditing' : 'files.toolEdited', { name: s.input })
   if (s.name === 'run_code') return t(s.pending ? 'files.toolRunningCode' : 'files.toolRanCode', { lang: s.input || 'python' })
   if (s.name === 'convert_document') return t(s.pending ? 'files.toolConverting' : 'files.toolConverted', { name: s.input })
+  if (s.name === 'generate_image') return t(s.pending ? 'tools.generatingImage' : 'tools.generatedImage', { prompt: s.input })
   return t(s.pending ? 'tools.using' : 'tools.used', { name: s.name })
 }
 
@@ -166,7 +167,7 @@ function StepIcon({ step }: { step: LiveStep }) {
   if (!step.ok) return <CircleAlert className={cn(cls, 'text-destructive')} aria-hidden />
   if (step.name === 'web_search') return <Search className={cn(cls, 'text-muted-foreground')} aria-hidden />
   if (step.name === 'web_fetch') return <FileText className={cn(cls, 'text-muted-foreground')} aria-hidden />
-  if (step.name === 'pdf_pages') return <FileImage className={cn(cls, 'text-muted-foreground')} aria-hidden />
+  if (step.name === 'pdf_pages' || step.name === 'generate_image') return <FileImage className={cn(cls, 'text-muted-foreground')} aria-hidden />
   return <Check className={cn(cls, 'text-muted-foreground')} aria-hidden />
 }
 

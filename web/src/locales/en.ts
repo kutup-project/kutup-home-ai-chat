@@ -123,6 +123,8 @@ export const en = {
     otherCount_other: '{{count}} tools',
     using: 'Using {{name}}',
     used: 'Used {{name}}',
+    generatingImage: 'Generating image: “{{prompt}}”',
+    generatedImage: 'Generated image: “{{prompt}}”',
     details: 'Show the steps',
     searching: 'Searching the web for “{{query}}”',
     searched: 'Searched for “{{query}}”',

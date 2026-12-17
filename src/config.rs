@@ -88,6 +88,9 @@ pub struct Upstream {
     /// Optional vision OCR model id on the same upstream (e.g. "ocr/PaddleOCR-VL-1.8").
     #[serde(default)]
     pub ocr_model: Option<String>,
+    /// Optional image generation model id on the same upstream (e.g. "image/Qwen-Image-2.1").
+    #[serde(default)]
+    pub image_model: Option<String>,
 }
 
 /// Tools the model may call (`[tools]`); all off unless configured.

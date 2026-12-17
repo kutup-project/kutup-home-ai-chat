@@ -95,6 +95,13 @@ reportlab, charts/images), edit binary files, or run data analysis. Use convert_
 convert Office documents to PDF. Any files written to /work are automatically saved as \
 downloadable chat artifacts.";
 
+const IMAGE_GEN_TOOL: &str = "\
+- You have generate_image to create high-quality images from text descriptions (photos, illustrations, \
+posters, logos, UI mockups, images with text). When the user asks you to draw, generate, or create \
+an image, call generate_image with a clear, detailed prompt (include any text to render inside quotes). \
+After generate_image returns a saved file path like /api/files/<id>, embed it directly in your reply \
+using Markdown `![short description](/api/files/<id>)` so the user sees the image inline.";
+
 const SAFETY: &str = "\
 ## Safety
 - Decline requests that would seriously harm people (for example weapons capable of mass \
@@ -146,7 +153,18 @@ fn is_medgemma(model: &str) -> bool {
 /// `pdf`: the pdf_pages tool is offered too (only matters with `tools`).
 /// `files`: the chat file workspace tools are enabled.
 /// `sandbox`: the isolated `run_code` sandbox tool is enabled (requires `files`).
-pub fn build(model: &str, date: &str, tools: bool, pdf: bool, files: bool, sandbox: bool, custom: &str) -> String {
+/// `image_gen`: the `generate_image` tool is enabled (requires `files`).
+#[allow(clippy::too_many_arguments)]
+pub fn build(
+    model: &str,
+    date: &str,
+    tools: bool,
+    pdf: bool,
+    files: bool,
+    sandbox: bool,
+    image_gen: bool,
+    custom: &str,
+) -> String {
     let mut parts: Vec<String> = if is_medgemma(model) {
         vec![
             MEDGEMMA_IDENTITY.into(),
@@ -168,11 +186,15 @@ pub fn build(model: &str, date: &str, tools: bool, pdf: bool, files: bool, sandb
         ]
     };
     if files {
-        let block = if sandbox {
-            format!("{FILES_TOOLS}\n{SANDBOX_TOOL}")
-        } else {
-            FILES_TOOLS.into()
-        };
+        let mut block = String::from(FILES_TOOLS);
+        if sandbox {
+            block.push('\n');
+            block.push_str(SANDBOX_TOOL);
+        }
+        if image_gen {
+            block.push('\n');
+            block.push_str(IMAGE_GEN_TOOL);
+        }
         parts.insert(parts.len() - 1, block);
     }
     let custom = custom.trim();
@@ -201,13 +223,14 @@ mod tests {
 
     #[test]
     fn sections_follow_settings() {
-        let with = build("local/Qwen3.8", "2026-10-29", true, false, false, false, "");
+        let with = build("local/Qwen3.8", "2026-10-29", true, false, false, false, false, "");
         assert!(!with.contains("pdf_pages"));
         assert!(!with.contains("## Files and artifacts"));
-        let with_files = build("local/Qwen3.8", "2026-10-29", true, false, true, true, "");
+        let with_files = build("local/Qwen3.8", "2026-10-29", true, false, true, true, true, "");
         assert!(with_files.contains("## Files and artifacts"));
         assert!(with_files.contains("run_code"));
-        let pdf = build("local/Qwen3.8", "2026-10-29", true, true, false, false, "");
+        assert!(with_files.contains("generate_image"));
+        let pdf = build("local/Qwen3.8", "2026-10-29", true, true, false, false, false, "");
         assert!(pdf.contains("pdf_pages shows pages"));
         assert!(with.starts_with("You are Kutup AI"));
         assert!(with.contains("## Web search and pages"));
@@ -218,7 +241,7 @@ mod tests {
                 .ends_with("(Use the date when it matters; don't repeat it otherwise.)")
         );
 
-        let without = build("m", "2026-10-29", false, true, false, false, "  Answer like a pirate.  ");
+        let without = build("m", "2026-10-29", false, true, false, false, false, "  Answer like a pirate.  ");
         assert!(!without.contains("pdf_pages"), "no tool text without tools");
         assert!(without.contains("Web search is turned off"));
         assert!(!without.contains("## Web search and pages"));
@@ -228,7 +251,7 @@ mod tests {
         assert!(without.find("pirate").unwrap() > without.find("## Safety").unwrap());
         assert!(without.find("pirate").unwrap() < without.find("## Context").unwrap());
 
-        let med = build("local/medgemma-27b-it", "2026-12-08", false, false, false, false, "");
+        let med = build("local/medgemma-27b-it", "2026-12-08", false, false, false, false, false, "");
         assert!(med.contains("## Clinical Interview Style (Appoint-Ready)"));
         assert!(med.contains("ONE short, targeted follow-up question at a time"));
         assert!(!med.contains("Lead with the answer"));

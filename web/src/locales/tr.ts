@@ -122,6 +122,8 @@ export const tr: Messages = {
     otherCount_other: '{{count}} araç',
     using: '{{name}} kullanılıyor',
     used: '{{name}} kullanıldı',
+    generatingImage: 'Görsel üretiliyor: “{{prompt}}”',
+    generatedImage: 'Görsel üretildi: “{{prompt}}”',
     details: 'Adımları göster',
     searching: 'Web’de “{{query}}” aranıyor',
     searched: '“{{query}}” arandı',

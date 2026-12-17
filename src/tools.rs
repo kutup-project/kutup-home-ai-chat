@@ -56,7 +56,7 @@ pub struct Outcome {
 }
 
 /// Names of all tools, for recognising calls written into the reply text.
-pub const NAMES: [&str; 10] = [
+pub const NAMES: [&str; 11] = [
     "web_search",
     "web_fetch",
     "pdf_pages",
@@ -67,6 +67,7 @@ pub const NAMES: [&str; 10] = [
     "edit_file",
     "run_code",
     "convert_document",
+    "generate_image",
 ];
 
 #[derive(Clone)]

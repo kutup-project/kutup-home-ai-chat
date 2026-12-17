@@ -383,6 +383,7 @@ async fn me(u: CurrentUser, State(st): State<AppState>) -> Json<Value> {
         "stt": st.cfg.upstream.stt_model.is_some(),
         "tts": st.cfg.upstream.tts_model.is_some(),
         "ocr": st.cfg.upstream.ocr_model.is_some(),
+        "image": st.cfg.upstream.image_model.is_some(),
         // "Sign in with Kutup", when configured: its name and whether this user is linked to it
         "kutup": st.oidc.as_ref().map(|o| json!({ "label": o.config().label, "linked": u.user.kutup_linked })),
         "version": env!("CARGO_PKG_VERSION"),
@@ -430,6 +431,7 @@ async fn models(_u: CurrentUser, State(st): State<AppState>) -> ApiResult<Json<V
         st.cfg.upstream.stt_model.as_deref(),
         st.cfg.upstream.tts_model.as_deref(),
         st.cfg.upstream.ocr_model.as_deref(),
+        st.cfg.upstream.image_model.as_deref(),
     ]
     .into_iter()
     .flatten()
@@ -1858,6 +1860,129 @@ async fn generate(
                         break 'rounds;
                     }
                 }
+            } else if c.name == "generate_image"
+                && let (Some(img_model), Some(files)) =
+                    (st.cfg.upstream.image_model.as_deref(), &st.files)
+            {
+                let args: Value = serde_json::from_str(&c.arguments).unwrap_or(Value::Null);
+                let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
+                let size = args["size"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .unwrap_or("1024x1024")
+                    .to_string();
+                let steps = args["steps"].as_u64().map(|n| n as u32);
+                let raw_name = args["filename"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("generated-{}.png", now()));
+                let filename = if raw_name.to_ascii_lowercase().ends_with(".png") {
+                    raw_name
+                } else {
+                    format!("{raw_name}.png")
+                };
+                if prompt.is_empty() {
+                    (
+                        crate::tools::Outcome {
+                            for_model: "generate_image error: missing required parameter 'prompt'"
+                                .into(),
+                            step: ToolStep {
+                                id: c.id.clone(),
+                                name: "generate_image".into(),
+                                input: String::new(),
+                                ok: false,
+                                summary: "missing prompt".into(),
+                                sources: Vec::new(),
+                            },
+                            images: Vec::new(),
+                        },
+                        false,
+                    )
+                } else {
+                    let t0 = std::time::Instant::now();
+                    let gen_res = tokio::select! {
+                        r = st.upstream.generate_image(img_model, &prompt, &size, steps) => r,
+                        _ = cancel.cancelled() => {
+                            reply.status = "stopped";
+                            break 'rounds;
+                        }
+                    };
+                    match gen_res {
+                        Ok(png_bytes) => {
+                            let ms = t0.elapsed().as_millis();
+                            match files
+                                .save_version(
+                                    caller.id,
+                                    conv.id,
+                                    &filename,
+                                    &png_bytes,
+                                    None,
+                                    "image_gen",
+                                )
+                                .await
+                            {
+                                Ok(summary) => (
+                                    crate::tools::Outcome {
+                                        for_model: format!(
+                                            "Generated image saved as '{}' ({}, {} bytes, {} ms). \
+                                             Embed it inline in your reply using Markdown: ![{}](/api/files/{})",
+                                            summary.name,
+                                            size,
+                                            summary.size_bytes,
+                                            ms,
+                                            summary.name,
+                                            summary.id,
+                                        ),
+                                        step: ToolStep {
+                                            id: c.id.clone(),
+                                            name: "generate_image".into(),
+                                            input: prompt.chars().take(120).collect(),
+                                            ok: true,
+                                            summary: format!("{size} ({:.1}s)", ms as f64 / 1000.0),
+                                            sources: Vec::new(),
+                                        },
+                                        images: Vec::new(),
+                                    },
+                                    true,
+                                ),
+                                Err(e) => (
+                                    crate::tools::Outcome {
+                                        for_model: format!(
+                                            "Image generated but saving failed: {e:?}"
+                                        ),
+                                        step: ToolStep {
+                                            id: c.id.clone(),
+                                            name: "generate_image".into(),
+                                            input: prompt.chars().take(120).collect(),
+                                            ok: false,
+                                            summary: "save failed".into(),
+                                            sources: Vec::new(),
+                                        },
+                                        images: Vec::new(),
+                                    },
+                                    false,
+                                ),
+                            }
+                        }
+                        Err(e) => (
+                            crate::tools::Outcome {
+                                for_model: format!("generate_image failed: {e}"),
+                                step: ToolStep {
+                                    id: c.id.clone(),
+                                    name: "generate_image".into(),
+                                    input: prompt.chars().take(120).collect(),
+                                    ok: false,
+                                    summary: e,
+                                    sources: Vec::new(),
+                                },
+                                images: Vec::new(),
+                            },
+                            false,
+                        ),
+                    }
+                }
             } else if crate::files::is_file_tool(&c.name)
                 && let Some(files) = &st.files
             {
@@ -1986,11 +2111,12 @@ async fn system_prompt(st: &AppState, user_id: i64, conv: &Conversation, use_too
         st.tools.pdf_enabled(),
         st.files.is_some(),
         st.files.is_some() && st.sandbox.is_some(),
+        st.files.is_some() && st.cfg.upstream.image_model.is_some(),
         &custom,
     )
 }
 
-/// Combined OpenAI tool definitions for web tools, file tools, and sandbox runner.
+/// Combined OpenAI tool definitions for web tools, file tools, sandbox runner, and image generation.
 fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<Value> {
     let mut defs: Vec<Value> = Vec::new();
     if use_web && let Value::Array(arr) = st.tools.definitions() {
@@ -2000,6 +2126,33 @@ fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<V
         defs.extend(crate::files::FileService::tool_definitions());
         if st.sandbox.is_some() {
             defs.extend(crate::sandbox::SandboxClient::tool_definitions());
+        }
+        if st.cfg.upstream.image_model.is_some() {
+            defs.push(json!({
+                "type": "function",
+                "function": {
+                    "name": "generate_image",
+                    "description": "Generate a high-quality PNG image from a text prompt (photorealistic scenes, illustrations, posters, logos, typography/text-in-image) and save it to the chat files. Embed the returned /api/files/<id> URL in your reply with Markdown ![description](/api/files/<id>).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "prompt": {
+                                "type": "string",
+                                "description": "Detailed visual description of the image to generate. Put any exact text to appear in the image inside double quotes."
+                            },
+                            "size": {
+                                "type": "string",
+                                "description": "Image dimensions as WxH (default 1024x1024). Examples: 1024x1024, 1280x720, 720x1280, 1024x768, 768x1024."
+                            },
+                            "filename": {
+                                "type": "string",
+                                "description": "Optional short PNG filename, e.g. sunset-istanbul.png"
+                            }
+                        },
+                        "required": ["prompt"]
+                    }
+                }
+            }));
         }
     }
     (!defs.is_empty()).then_some(Value::Array(defs))
@@ -2131,7 +2284,7 @@ async fn run_compaction(
 /// The main argument of a tool call for display (query, URL, file name, or language).
 fn tool_input(arguments: &str) -> String {
     let v: Value = serde_json::from_str(arguments).unwrap_or(Value::Null);
-    ["query", "url", "name", "language"]
+    ["query", "url", "prompt", "name", "language"]
         .iter()
         .find_map(|k| v[*k].as_str().map(str::to_string))
         .unwrap_or_default()
