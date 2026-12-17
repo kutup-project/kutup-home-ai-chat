@@ -1989,14 +1989,24 @@ async fn generate(
                                 .await
                             {
                                 Ok(summary) => {
+                                    use base64::Engine as _;
                                     generated_images.push((summary.name.clone(), summary.id.clone()));
+                                    let preview = if png_bytes.len() <= st.cfg.files.max_inline_image_bytes {
+                                        vec![format!(
+                                            "data:image/png;base64,{}",
+                                            base64::engine::general_purpose::STANDARD.encode(&png_bytes)
+                                        )]
+                                    } else {
+                                        Vec::new()
+                                    };
                                     (
                                         crate::tools::Outcome {
                                             for_model: format!(
                                                 "Done: image saved as '{}' ({}, {} bytes, {} ms). \
-                                                 The image is automatically displayed inline to the user — do NOT write any \
+                                                 The image is shown to you below so you can inspect it visually, and it is \
+                                                 automatically displayed inline to the user — do NOT write any \
                                                  Markdown image link, file path, or file ID in your reply, and do not call \
-                                                 generate_image again unless the user asked for another image.",
+                                                 generate_image again unless the user asked for another image or you spot a clear defect.",
                                                 summary.name,
                                                 size_label,
                                                 summary.size_bytes,
@@ -2010,7 +2020,7 @@ async fn generate(
                                                 summary: format!("{size_label} ({:.1}s)", ms as f64 / 1000.0),
                                                 sources: Vec::new(),
                                             },
-                                            images: Vec::new(),
+                                            images: preview,
                                         },
                                         true,
                                     )
@@ -2089,7 +2099,7 @@ async fn generate(
             // tool messages carry only text, so the images come as a user turn of their own
             let mut content = vec![json!({
                 "type": "text",
-                "text": "PDF page images requested with pdf_pages (from the tool, not written by the user):",
+                "text": "Images returned by the tool(s) above (from the tool, not written by the user). Inspect them visually:",
             })];
             content.extend(
                 images

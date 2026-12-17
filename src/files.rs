@@ -857,7 +857,7 @@ impl FileService {
         let ver = args["version"].as_i64();
 
         let row = sqlx::query(
-            "SELECT f.current_version, f.mime_type, v.version, v.extracted_text
+            "SELECT f.current_version, f.mime_type, v.version, v.extracted_text, v.storage_relpath
              FROM files f
              JOIN file_versions v ON v.file_id = f.id AND v.version = COALESCE(?, f.current_version)
              WHERE f.user_id = ? AND f.conversation_id = ? AND f.name = ?",
@@ -869,17 +869,18 @@ impl FileService {
         .fetch_optional(&self.pool)
         .await;
 
-        let (label, mime, extracted): (String, String, Option<String>) = match row {
+        let (label, mime, extracted, relpath): (String, String, Option<String>, Option<String>) = match row {
             Ok(Some(r)) => (
                 format!("v{}", r.get::<i64, _>("version")),
                 r.get("mime_type"),
                 r.get("extracted_text"),
+                Some(r.get("storage_relpath")),
             ),
             _ => {
                 // Fall back to shared project knowledge files if this chat belongs to a project
                 let proj_row = if let Some(pid) = project_id {
                     sqlx::query(
-                        "SELECT mime_type, extracted_text FROM project_files
+                        "SELECT mime_type, extracted_text, storage_relpath FROM project_files
                          WHERE user_id = ? AND project_id = ? AND name = ?",
                     )
                     .bind(user_id)
@@ -895,10 +896,41 @@ impl FileService {
                 let Some(r) = proj_row else {
                     return err_outcome(call_id, "read_file", fname, &format!("file '{fname}' not found"));
                 };
-                ("project".to_string(), r.get("mime_type"), r.get("extracted_text"))
+                (
+                    "project".to_string(),
+                    r.get("mime_type"),
+                    r.get("extracted_text"),
+                    Some(r.get("storage_relpath")),
+                )
             }
         };
         let Some(text) = extracted else {
+            if mime.starts_with("image/") && mime != "image/svg+xml"
+                && let Some(rel) = relpath
+                && let Ok(bytes) = self.store.get(&rel)
+                && bytes.len() <= self.cfg.max_inline_image_bytes
+            {
+                use base64::Engine as _;
+                let data_url = format!(
+                    "data:{mime};base64,{}",
+                    base64::engine::general_purpose::STANDARD.encode(&bytes)
+                );
+                return Outcome {
+                    for_model: format!(
+                        "Image '{fname}' ({label}, {mime}, {} bytes) is shown to you below.",
+                        bytes.len()
+                    ),
+                    step: ToolStep {
+                        id: call_id.to_string(),
+                        name: "read_file".into(),
+                        input: fname.to_string(),
+                        ok: true,
+                        summary: format!("viewed image ({label})"),
+                        sources: Vec::new(),
+                    },
+                    images: vec![data_url],
+                };
+            }
             return err_outcome(
                 call_id,
                 "read_file",
