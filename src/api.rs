@@ -1994,14 +1994,13 @@ async fn generate(
                                         crate::tools::Outcome {
                                             for_model: format!(
                                                 "Done: image saved as '{}' ({}, {} bytes, {} ms). \
-                                                 Do not call generate_image again unless the user asked for another image. \
-                                                 Copy this exact Markdown link verbatim in your reply: ![{}](/api/files/{})",
+                                                 The image is automatically displayed inline to the user — do NOT write any \
+                                                 Markdown image link, file path, or file ID in your reply, and do not call \
+                                                 generate_image again unless the user asked for another image.",
                                                 summary.name,
                                                 size_label,
                                                 summary.size_bytes,
                                                 ms,
-                                                summary.name,
-                                                summary.id,
                                             ),
                                             step: ToolStep {
                                                 id: c.id.clone(),
@@ -2105,12 +2104,10 @@ async fn generate(
         round += 1;
     }
     reply.content = reply.content.trim().to_string();
-    // Repair hallucinated image paths (e.g. /work/foo.png or fake /api/files/<id>) and ensure every generated image is embedded.
+    // Automatically embed every generated image inline (and repair any hallucinated paths/IDs if the model still wrote one).
     if !generated_images.is_empty() {
         let valid_ids: std::collections::HashSet<&str> =
             generated_images.iter().map(|(_, id)| id.as_str()).collect();
-        // If the model hallucinated a /api/files/<fake> link that doesn't exist in this turn's generated images,
-        // replace it with the last generated image's real id (deduped below).
         if let Some((_, last_id)) = generated_images.last() {
             let mut repaired = String::with_capacity(reply.content.len());
             let mut rest = reply.content.as_str();
@@ -2136,6 +2133,7 @@ async fn generate(
             repaired.push_str(rest);
             reply.content = repaired;
         }
+        let mut embeds = Vec::new();
         let mut seen_urls = std::collections::HashSet::new();
         for (name, id) in &generated_images {
             if !seen_urls.insert(id.as_str()) {
@@ -2154,11 +2152,15 @@ async fn generate(
                 }
             }
             if !reply.content.contains(&url) {
-                if reply.content.is_empty() {
-                    reply.content = format!("![{name}]({url})");
-                } else {
-                    reply.content = format!("![{name}]({url})\n\n{}", reply.content);
-                }
+                embeds.push(format!("![{name}]({url})"));
+            }
+        }
+        if !embeds.is_empty() {
+            let prefix = embeds.join("\n\n");
+            if reply.content.is_empty() {
+                reply.content = prefix;
+            } else {
+                reply.content = format!("{prefix}\n\n{}", reply.content);
             }
         }
     }
@@ -2259,7 +2261,7 @@ fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<V
                 "type": "function",
                 "function": {
                     "name": "generate_image",
-                    "description": "Generate a new PNG image from a text prompt, OR edit/modify an existing image in this chat when `source_image` is provided (supports photorealistic scenes, illustrations, posters, logos, typography, and native image-to-image editing). Saves the result to chat files; embed the returned /api/files/<id> URL with Markdown ![description](/api/files/<id>).",
+                    "description": "Generate a new PNG image from a text prompt, OR edit/modify an existing image in this chat when `source_image` is provided (supports photorealistic scenes, illustrations, posters, logos, typography, and native image-to-image editing). The generated image is saved and displayed inline automatically — do not write image URLs or file IDs in your reply.",
                     "parameters": {
                         "type": "object",
                         "properties": {

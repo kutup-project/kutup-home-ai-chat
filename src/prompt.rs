@@ -102,8 +102,8 @@ generate, or create an image, call generate_image with a clear, detailed prompt 
 to render inside quotes). When the user asks to edit, modify, restyle, or add/remove something in \
 an existing image (uploaded by the user or previously generated in this chat), pass its filename \
 in `source_image` so the image model edits that exact image directly instead of starting from scratch. \
-After generate_image returns a saved file path like /api/files/<id>, embed it directly in your reply \
-using Markdown `![short description](/api/files/<id>)` so the user sees the image inline.";
+Generated images are automatically displayed inline to the user — do NOT write Markdown image links, \
+file paths, or file IDs in your reply; just briefly describe what you created or edited.";
 
 const SAFETY: &str = "\
 ## Safety
