@@ -1613,6 +1613,7 @@ async fn generate(
     };
     let mut reasoning = String::new();
     let mut steps: Vec<ToolStep> = Vec::new();
+    let mut generated_images: Vec<(String, String)> = Vec::new();
     let (mut prompt_tokens, mut completion_tokens, mut got_usage) = (0i64, 0i64, false);
     let max_rounds = if any_tools { st.tools.max_rounds() } else { 0 };
 
@@ -1923,30 +1924,33 @@ async fn generate(
                                 )
                                 .await
                             {
-                                Ok(summary) => (
-                                    crate::tools::Outcome {
-                                        for_model: format!(
-                                            "Generated image saved as '{}' ({}, {} bytes, {} ms). \
-                                             Embed it inline in your reply using Markdown: ![{}](/api/files/{})",
-                                            summary.name,
-                                            size,
-                                            summary.size_bytes,
-                                            ms,
-                                            summary.name,
-                                            summary.id,
-                                        ),
-                                        step: ToolStep {
-                                            id: c.id.clone(),
-                                            name: "generate_image".into(),
-                                            input: prompt.chars().take(120).collect(),
-                                            ok: true,
-                                            summary: format!("{size} ({:.1}s)", ms as f64 / 1000.0),
-                                            sources: Vec::new(),
+                                Ok(summary) => {
+                                    generated_images.push((summary.name.clone(), summary.id.clone()));
+                                    (
+                                        crate::tools::Outcome {
+                                            for_model: format!(
+                                                "Generated image saved as '{}' ({}, {} bytes, {} ms). \
+                                                 Embed it inline in your reply using Markdown: ![{}](/api/files/{})",
+                                                summary.name,
+                                                size,
+                                                summary.size_bytes,
+                                                ms,
+                                                summary.name,
+                                                summary.id,
+                                            ),
+                                            step: ToolStep {
+                                                id: c.id.clone(),
+                                                name: "generate_image".into(),
+                                                input: prompt.chars().take(120).collect(),
+                                                ok: true,
+                                                summary: format!("{size} ({:.1}s)", ms as f64 / 1000.0),
+                                                sources: Vec::new(),
+                                            },
+                                            images: Vec::new(),
                                         },
-                                        images: Vec::new(),
-                                    },
-                                    true,
-                                ),
+                                        true,
+                                    )
+                                }
                                 Err(e) => (
                                     crate::tools::Outcome {
                                         for_model: format!(
@@ -2035,6 +2039,28 @@ async fn generate(
         round += 1;
     }
     reply.content = reply.content.trim().to_string();
+    // Repair hallucinated image paths (e.g. /work/foo.png) and ensure every generated image is embedded.
+    for (name, id) in &generated_images {
+        let url = format!("/api/files/{id}");
+        for bad in [
+            format!("(/work/{name})"),
+            format!("(work/{name})"),
+            format!("(/files/{name})"),
+            format!("(./{name})"),
+            format!("({name})"),
+        ] {
+            if reply.content.contains(&bad) {
+                reply.content = reply.content.replace(&bad, &format!("({url})"));
+            }
+        }
+        if !reply.content.contains(&url) {
+            if reply.content.is_empty() {
+                reply.content = format!("![{name}]({url})");
+            } else {
+                reply.content = format!("![{name}]({url})\n\n{}", reply.content);
+            }
+        }
+    }
     reply.reasoning = Some(reasoning).filter(|r| !r.is_empty());
     if got_usage {
         reply.prompt_tokens = Some(prompt_tokens);
