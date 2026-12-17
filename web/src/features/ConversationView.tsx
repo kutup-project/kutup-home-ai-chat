@@ -270,9 +270,13 @@ export function ConversationView({ conversationId }: { conversationId: string | 
               void api.listFiles(id).then(
                 (list) => {
                   setFiles(list)
-                  // Auto-open the newest generated/edited artifact on desktop (Claude-style)
-                  if (list.length > 0 && window.innerWidth >= 1024) {
-                    setActiveFileId(list[0].id)
+                  // Auto-open the newest generated/edited artifact on desktop (Claude-style),
+                  // except raster images which already render inline in chat.
+                  const newest = list[0]
+                  const isRasterImage =
+                    newest?.mime_type.startsWith('image/') && newest.mime_type !== 'image/svg+xml'
+                  if (newest && window.innerWidth >= 1024 && !isRasterImage) {
+                    setActiveFileId(newest.id)
                   }
                 },
                 () => {},
