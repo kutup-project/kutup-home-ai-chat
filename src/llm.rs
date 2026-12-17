@@ -565,7 +565,7 @@ impl Upstream {
         &self,
         model: &str,
         prompt: &str,
-        size: &str,
+        size: Option<&str>,
         steps: Option<u32>,
         source_images_b64: &[String],
     ) -> Result<Vec<u8>, String> {
@@ -573,10 +573,12 @@ impl Upstream {
         let mut payload = json!({
             "model": model,
             "prompt": prompt,
-            "size": size,
             "n": 1,
             "response_format": "b64_json",
         });
+        if let Some(sz) = size.filter(|s| !s.trim().is_empty()) {
+            payload["size"] = json!(sz.trim());
+        }
         if let Some(s) = steps {
             payload["num_inference_steps"] = json!(s.clamp(1, 50));
         }

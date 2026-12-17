@@ -1869,9 +1869,9 @@ async fn generate(
                 let prompt = args["prompt"].as_str().unwrap_or("").trim().to_string();
                 let size = args["size"]
                     .as_str()
-                    .filter(|s| !s.trim().is_empty())
-                    .unwrap_or("1024x1024")
-                    .to_string();
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(String::from);
                 let steps = args["steps"].as_u64().map(|n| n as u32);
                 let raw_name = args["filename"]
                     .as_str()
@@ -1967,7 +1967,7 @@ async fn generate(
                     } else {
                     let t0 = std::time::Instant::now();
                     let gen_res = tokio::select! {
-                        r = st.upstream.generate_image(img_model, &prompt, &size, steps, &source_b64) => r,
+                        r = st.upstream.generate_image(img_model, &prompt, size.as_deref(), steps, &source_b64) => r,
                         _ = cancel.cancelled() => {
                             reply.status = "stopped";
                             break 'rounds;
@@ -1976,6 +1976,7 @@ async fn generate(
                     match gen_res {
                         Ok(png_bytes) => {
                             let ms = t0.elapsed().as_millis();
+                            let size_label = size.as_deref().unwrap_or(if source_b64.is_empty() { "1024x1024" } else { "edited" });
                             match files
                                 .save_version(
                                     caller.id,
@@ -1992,10 +1993,11 @@ async fn generate(
                                     (
                                         crate::tools::Outcome {
                                             for_model: format!(
-                                                "Generated image saved as '{}' ({}, {} bytes, {} ms). \
-                                                 Embed it inline in your reply using Markdown: ![{}](/api/files/{})",
+                                                "Done: image saved as '{}' ({}, {} bytes, {} ms). \
+                                                 Do not call generate_image again unless the user asked for another image. \
+                                                 Copy this exact Markdown link verbatim in your reply: ![{}](/api/files/{})",
                                                 summary.name,
-                                                size,
+                                                size_label,
                                                 summary.size_bytes,
                                                 ms,
                                                 summary.name,
@@ -2006,7 +2008,7 @@ async fn generate(
                                                 name: "generate_image".into(),
                                                 input: prompt.chars().take(120).collect(),
                                                 ok: true,
-                                                summary: format!("{size} ({:.1}s)", ms as f64 / 1000.0),
+                                                summary: format!("{size_label} ({:.1}s)", ms as f64 / 1000.0),
                                                 sources: Vec::new(),
                                             },
                                             images: Vec::new(),
@@ -2103,25 +2105,60 @@ async fn generate(
         round += 1;
     }
     reply.content = reply.content.trim().to_string();
-    // Repair hallucinated image paths (e.g. /work/foo.png) and ensure every generated image is embedded.
-    for (name, id) in &generated_images {
-        let url = format!("/api/files/{id}");
-        for bad in [
-            format!("(/work/{name})"),
-            format!("(work/{name})"),
-            format!("(/files/{name})"),
-            format!("(./{name})"),
-            format!("({name})"),
-        ] {
-            if reply.content.contains(&bad) {
-                reply.content = reply.content.replace(&bad, &format!("({url})"));
+    // Repair hallucinated image paths (e.g. /work/foo.png or fake /api/files/<id>) and ensure every generated image is embedded.
+    if !generated_images.is_empty() {
+        let valid_ids: std::collections::HashSet<&str> =
+            generated_images.iter().map(|(_, id)| id.as_str()).collect();
+        // If the model hallucinated a /api/files/<fake> link that doesn't exist in this turn's generated images,
+        // replace it with the last generated image's real id (deduped below).
+        if let Some((_, last_id)) = generated_images.last() {
+            let mut repaired = String::with_capacity(reply.content.len());
+            let mut rest = reply.content.as_str();
+            while let Some(pos) = rest.find("(/api/files/") {
+                repaired.push_str(&rest[..pos]);
+                let after = &rest[pos + "(/api/files/".len()..];
+                if let Some(end) = after.find(')') {
+                    let cand = &after[..end];
+                    if !valid_ids.contains(cand) && cand.len() >= 16 && cand.chars().all(|c| c.is_ascii_hexdigit()) {
+                        repaired.push_str("(/api/files/");
+                        repaired.push_str(last_id);
+                        repaired.push(')');
+                    } else {
+                        repaired.push_str(&rest[pos..pos + "(/api/files/".len() + end + 1]);
+                    }
+                    rest = &after[end + 1..];
+                } else {
+                    repaired.push_str(&rest[pos..]);
+                    rest = "";
+                    break;
+                }
             }
+            repaired.push_str(rest);
+            reply.content = repaired;
         }
-        if !reply.content.contains(&url) {
-            if reply.content.is_empty() {
-                reply.content = format!("![{name}]({url})");
-            } else {
-                reply.content = format!("![{name}]({url})\n\n{}", reply.content);
+        let mut seen_urls = std::collections::HashSet::new();
+        for (name, id) in &generated_images {
+            if !seen_urls.insert(id.as_str()) {
+                continue;
+            }
+            let url = format!("/api/files/{id}");
+            for bad in [
+                format!("(/work/{name})"),
+                format!("(work/{name})"),
+                format!("(/files/{name})"),
+                format!("(./{name})"),
+                format!("({name})"),
+            ] {
+                if reply.content.contains(&bad) {
+                    reply.content = reply.content.replace(&bad, &format!("({url})"));
+                }
+            }
+            if !reply.content.contains(&url) {
+                if reply.content.is_empty() {
+                    reply.content = format!("![{name}]({url})");
+                } else {
+                    reply.content = format!("![{name}]({url})\n\n{}", reply.content);
+                }
             }
         }
     }
