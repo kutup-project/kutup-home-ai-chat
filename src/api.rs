@@ -1873,6 +1873,7 @@ async fn generate(
                     .filter(|s| !s.is_empty())
                     .map(String::from);
                 let steps = args["steps"].as_u64().map(|n| n as u32);
+                let enhance = args["enhance"].as_bool().unwrap_or(false);
                 let raw_name = args["filename"]
                     .as_str()
                     .map(str::trim)
@@ -1967,7 +1968,7 @@ async fn generate(
                     } else {
                     let t0 = std::time::Instant::now();
                     let gen_res = tokio::select! {
-                        r = st.upstream.generate_image(img_model, &prompt, size.as_deref(), steps, &source_b64) => r,
+                        r = st.upstream.generate_image(img_model, &prompt, size.as_deref(), steps, &source_b64, enhance) => r,
                         _ = cancel.cancelled() => {
                             reply.status = "stopped";
                             break 'rounds;
@@ -1976,7 +1977,11 @@ async fn generate(
                     match gen_res {
                         Ok(png_bytes) => {
                             let ms = t0.elapsed().as_millis();
-                            let size_label = size.as_deref().unwrap_or(if source_b64.is_empty() { "1024x1024" } else { "edited" });
+                            let size_label = if enhance {
+                                "2x enhanced"
+                            } else {
+                                size.as_deref().unwrap_or(if source_b64.is_empty() { "1024x1024" } else { "edited" })
+                            };
                             match files
                                 .save_version(
                                     caller.id,
@@ -2281,7 +2286,11 @@ fn combined_tool_defs(st: &AppState, use_web: bool, use_files: bool) -> Option<V
                             },
                             "source_image": {
                                 "type": "string",
-                                "description": "Optional filename (e.g. 'ayi.png') or file id of an existing uploaded or previously generated image in this chat to edit directly."
+                                "description": "Optional filename (e.g. 'ayi.png') or file id of an existing uploaded or previously generated image in this chat to edit or enhance directly."
+                            },
+                            "enhance": {
+                                "type": "boolean",
+                                "description": "Set to true together with `source_image` to run 2x tiled seeded upscale & micro-detail enhancement (e.g. 1024x1024 -> 2048x2048, ~40s)."
                             },
                             "size": {
                                 "type": "string",

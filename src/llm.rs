@@ -560,7 +560,7 @@ impl Upstream {
             .to_string())
     }
 
-    /// Generates or edits an image via OpenAI-compatible `/images/generations` and returns raw PNG bytes.
+    /// Generates, edits, or 2x tiled-enhances an image via OpenAI-compatible `/images/generations` and returns raw PNG bytes.
     pub async fn generate_image(
         &self,
         model: &str,
@@ -568,6 +568,7 @@ impl Upstream {
         size: Option<&str>,
         steps: Option<u32>,
         source_images_b64: &[String],
+        enhance: bool,
     ) -> Result<Vec<u8>, String> {
         use base64::Engine as _;
         let mut payload = json!({
@@ -585,9 +586,12 @@ impl Upstream {
         if !source_images_b64.is_empty() {
             payload["images"] = json!(source_images_b64);
         }
+        if enhance {
+            payload["enhance"] = json!(true);
+        }
         let resp = self
             .post("/images/generations")
-            .timeout(Duration::from_secs(180))
+            .timeout(Duration::from_secs(240))
             .json(&payload)
             .send()
             .await

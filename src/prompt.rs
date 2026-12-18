@@ -102,6 +102,8 @@ generate, or create an image, call generate_image with a clear, detailed prompt 
 to render inside quotes). When the user asks to edit, modify, restyle, or add/remove something in \
 an existing image (uploaded by the user or previously generated in this chat), pass its filename \
 in `source_image` so the image model edits that exact image directly instead of starting from scratch. \
+When the user asks to upscale, enhance, or sharpen an existing image to higher resolution (2x, e.g. \
+2048x2048), pass its filename in `source_image` with `enhance: true`. \
 Generated images are automatically displayed inline to the user — do NOT write Markdown image links, \
 file paths, or file IDs in your reply; just briefly describe what you created or edited.";
 
